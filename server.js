@@ -65,6 +65,14 @@ function getLanIp() {
 
 const LAN_IP = getLanIp();
 
+// ---------- Public URL (for internet hosting) ----------
+// Locally, the QR points at http://<LAN-IP>:<PORT> like before.
+// When the game is deployed to a public host, set the PUBLIC_URL
+// environment variable (e.g. PUBLIC_URL=https://wobble-dash.onrender.com)
+// and the QR / join links will point there instead.
+const PUBLIC_URL = (process.env.PUBLIC_URL || "").replace(/\/+$/, "");
+const JOIN_BASE = PUBLIC_URL || `http://${LAN_IP}:${PORT}`;
+
 // ---------- Room helpers ----------
 function makeRoomCode() {
   // Make a 4-letter code that is not already in use.
@@ -130,12 +138,34 @@ app.get("/", (req, res) => {
 
 // Tiny health check (useful for testing: curl http://<IP>:3000/api/health)
 app.get("/api/health", (req, res) => {
-  res.json({ ok: true, ip: LAN_IP, port: PORT, rooms: rooms.size });
+  res.json({ ok: true, ip: LAN_IP, port: PORT, rooms: rooms.size, publicUrl: PUBLIC_URL || null });
 });
 
 // rooms: Map of roomCode -> room object
 // room = { code, hostToken, hostSocketId, state, players: Map(socketId -> player), timers }
 const rooms = new Map();
+
+// Build the "join info" (URL + QR image) for a room code.
+// Centralized so both room creation and room reclaim use the same base URL.
+async function buildRoomCreated(code, hostToken) {
+  const joinUrl = `${JOIN_BASE}/controller.html?room=${code}`;
+  let qrDataUrl = "";
+  try {
+    qrDataUrl = await QRCode.toDataURL(joinUrl, { width: 260, margin: 1 });
+  } catch (e) {
+    console.error("QR error:", e.message);
+  }
+  return {
+    code,
+    joinUrl,
+    qrDataUrl,
+    lanIp: LAN_IP,
+    port: PORT,
+    hostToken,
+    maxPlayers: MAX_PLAYERS,
+    minPlayers: MIN_PLAYERS,
+  };
+}
 
 // ---------- Socket.IO: the message handling ----------
 // Create a brand-new room for this host socket and send the details.
@@ -157,26 +187,9 @@ async function createRoomForHost(socket) {
   socket.data.role = "host";
   socket.data.roomCode = code;
 
-  const joinUrl = `http://${LAN_IP}:${PORT}/controller.html?room=${code}`;
-  let qrDataUrl = "";
-  try {
-    qrDataUrl = await QRCode.toDataURL(joinUrl, { width: 260, margin: 1 });
-  } catch (e) {
-    console.error("QR error:", e.message);
-  }
-
-  socket.emit("host:roomCreated", {
-    code,
-    joinUrl,
-    qrDataUrl,
-    lanIp: LAN_IP,
-    port: PORT,
-    hostToken,
-    maxPlayers: MAX_PLAYERS,
-    minPlayers: MIN_PLAYERS,
-  });
+  socket.emit("host:roomCreated", await buildRoomCreated(code, room.hostToken));
   broadcastPlayerList(code);
-  console.log(`Room ${code} created. Join URL: ${joinUrl}`);
+  console.log(`Room ${code} created. Join URL: ${JOIN_BASE}/controller.html?room=${code}`);
 }
 
 io.on("connection", (socket) => {
@@ -206,23 +219,7 @@ io.on("connection", (socket) => {
     socket.data.role = "host";
     socket.data.roomCode = room.code;
 
-    const joinUrl = `http://${LAN_IP}:${PORT}/controller.html?room=${room.code}`;
-    let qrDataUrl = "";
-    try {
-      qrDataUrl = await QRCode.toDataURL(joinUrl, { width: 260, margin: 1 });
-    } catch (e) {
-      console.error("QR error:", e.message);
-    }
-    socket.emit("host:roomCreated", {
-      code: room.code,
-      joinUrl,
-      qrDataUrl,
-      lanIp: LAN_IP,
-      port: PORT,
-      hostToken: room.hostToken,
-      maxPlayers: MAX_PLAYERS,
-      minPlayers: MIN_PLAYERS,
-    });
+    socket.emit("host:roomCreated", await buildRoomCreated(room.code, room.hostToken));
     broadcastPlayerList(room.code);
     console.log(`Room ${room.code} reclaimed by host ${socket.id}`);
   });
@@ -374,9 +371,16 @@ io.on("connection", (socket) => {
 server.listen(PORT, "0.0.0.0", () => {
   console.log("========================================");
   console.log("  Wobble Dash server is running!");
-  console.log("  Big screen:  http://" + LAN_IP + ":" + PORT + "/host.html");
-  console.log("  Phones must be on the SAME Wi-Fi.");
-  console.log("  (If the IP looks wrong, find yours with:");
-  console.log("   Windows: ipconfig |  Mac: ifconfig |  Linux: hostname -I )");
+  if (PUBLIC_URL) {
+    console.log("  Public URL:  " + PUBLIC_URL);
+    console.log("  Big screen:  " + PUBLIC_URL + "/");
+    console.log("  (QR codes point at the public URL)");
+  } else {
+    console.log("  Local play — big screen:  http://" + LAN_IP + ":" + PORT + "/host.html");
+    console.log("  (Set PUBLIC_URL=https://your-app.onrender.com to host on the internet)");
+  }
+  console.log("  Phones must be able to reach this server.");
+  console.log("  If the local IP looks wrong, find yours with:");
+  console.log("   Windows: ipconfig |  Mac: ifconfig |  Linux: hostname -I");
   console.log("========================================");
 });
