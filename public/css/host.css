@@ -52,12 +52,17 @@ main {
 
 .panel h2 { margin-top: 0; }
 
+// The QR image starts hidden; host.js reveals it once the server sends one.
 #qrImg {
   width: 220px;
   height: 220px;
   background: #fff;
   border-radius: 12px;
   padding: 8px;
+  visibility: hidden;
+}
+#qrImg.loaded {
+  visibility: visible;
 }
 
 .codeLabel {

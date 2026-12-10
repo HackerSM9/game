@@ -138,47 +138,52 @@ app.get("/api/health", (req, res) => {
 const rooms = new Map();
 
 // ---------- Socket.IO: the message handling ----------
+// Create a brand-new room for this host socket and send the details.
+// Used both for "host pressed refresh with no saved room" and as the
+// safety net when a saved room has expired or the server restarted.
+async function createRoomForHost(socket) {
+  const code = makeRoomCode();
+  const hostToken = makeToken();
+  const room = {
+    code,
+    hostToken,
+    hostSocketId: socket.id,
+    state: "lobby", // "lobby" for now; M3/M4 will add "playing"
+    players: new Map(),
+    hostTimer: null,
+  };
+  rooms.set(code, room);
+  socket.join("room:" + code);
+  socket.data.role = "host";
+  socket.data.roomCode = code;
+
+  const joinUrl = `http://${LAN_IP}:${PORT}/controller.html?room=${code}`;
+  let qrDataUrl = "";
+  try {
+    qrDataUrl = await QRCode.toDataURL(joinUrl, { width: 260, margin: 1 });
+  } catch (e) {
+    console.error("QR error:", e.message);
+  }
+
+  socket.emit("host:roomCreated", {
+    code,
+    joinUrl,
+    qrDataUrl,
+    lanIp: LAN_IP,
+    port: PORT,
+    hostToken,
+    maxPlayers: MAX_PLAYERS,
+    minPlayers: MIN_PLAYERS,
+  });
+  broadcastPlayerList(code);
+  console.log(`Room ${code} created. Join URL: ${joinUrl}`);
+}
+
 io.on("connection", (socket) => {
   console.log("A screen connected:", socket.id);
 
   // ---- HOST: create a new room ----
-  socket.on("host:createRoom", async () => {
-    const code = makeRoomCode();
-    const hostToken = makeToken();
-    const room = {
-      code,
-      hostToken,
-      hostSocketId: socket.id,
-      state: "lobby", // "lobby" for now; M3/M4 will add "playing"
-      players: new Map(),
-      hostTimer: null,
-    };
-    rooms.set(code, room);
-    socket.join("room:" + code);
-    socket.data.role = "host";
-    socket.data.roomCode = code;
-
-    const joinUrl = `http://${LAN_IP}:${PORT}/controller.html?room=${code}`;
-    let qrDataUrl = "";
-    try {
-      qrDataUrl = await QRCode.toDataURL(joinUrl, { width: 260, margin: 1 });
-    } catch (e) {
-      console.error("QR error:", e.message);
-    }
-
-    socket.emit("host:roomCreated", {
-      code,
-      joinUrl,
-      qrDataUrl,
-      lanIp: LAN_IP,
-      port: PORT,
-      hostToken,
-      maxPlayers: MAX_PLAYERS,
-      minPlayers: MIN_PLAYERS,
-    });
-    broadcastPlayerList(code);
-    console.log(`Room ${code} created. Join URL: ${joinUrl}`);
-  });
+  socket.on("host:createRoom", () => createRoomForHost(socket));
 
   // ---- HOST: reclaim a room after a refresh ----
   // The host page saves {code, hostToken} in sessionStorage, so a refresh
@@ -186,11 +191,13 @@ io.on("connection", (socket) => {
   socket.on("host:reclaim", async ({ code, hostToken } = {}) => {
     const room = rooms.get((code || "").toUpperCase());
     if (!room || room.hostToken !== hostToken) {
+      // The saved room is gone (server restarted or 60s passed with the
+      // host away). Never leave the screen stuck on "----" — make a
+      // fresh room immediately.
       socket.emit("host:error", {
-        message: "Room not found. A new room was created for you.",
+        message: "Previous room had expired — made you a fresh room.",
       });
-      // Fall back to creating a fresh room so the host is never stuck.
-      socket.emit("host:createRoom");
+      await createRoomForHost(socket);
       return;
     }
     if (room.hostTimer) clearTimeout(room.hostTimer);

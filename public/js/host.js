@@ -59,7 +59,9 @@ socket.on("host:roomCreated", (data) => {
   minPlayers = data.minPlayers || 2;
   roomCodeEl.textContent = data.code;
   joinUrlEl.textContent = data.joinUrl;
+  qrImg.onload = () => qrImg.classList.add("loaded");
   qrImg.src = data.qrDataUrl;
+  if (!data.qrDataUrl) qrImg.classList.remove("loaded");
   hostError.textContent = "";
 });
 
