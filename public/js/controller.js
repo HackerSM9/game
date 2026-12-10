@@ -156,6 +156,8 @@ socket.on("game:start", () => {
   hostGone.classList.add("hidden");
   buzz([60, 80, 60]);
   keepScreenAwake();
+  // Size the "YOUR VIEW" mirror canvas now that it's on screen
+  requestAnimationFrame(resizeMirror);
 
   // Best effort: ask the phone to lock landscape (ignored on most browsers
   // unless the page is fullscreen — that's fine, the CSS already handles it).
@@ -318,3 +320,140 @@ gameScreen.addEventListener(
 );
 // iOS pinch-zoom gesture event
 document.addEventListener("gesturestart", (e) => e.preventDefault());
+
+// ============================================================
+// "YOUR VIEW" — dim side-scrolling mirror behind the controls
+// The big screen sends ~12 tiny position snapshots/sec. We draw
+// a stripped-down silhouette of the course centered on YOU —
+// no physics here, just circles and platforms. Cheap and safe.
+// ============================================================
+const mirrorCanvas = document.getElementById("mirrorCanvas");
+const offscreenChip = document.getElementById("offscreenChip");
+const MIRROR_LEVEL = (window.WOBBLE_LEVELS && window.WOBBLE_LEVELS[0]) || null;
+const MIRROR_WORLD_W = MIRROR_LEVEL ? MIRROR_LEVEL.worldWidth : 3600;
+const MIRROR_VIEW_W = 1050; // how many world pixels we show around you
+let mirrorFrame = null;
+
+function mirrorClamp(v, a, b) {
+  return Math.max(a, Math.min(b, v));
+}
+
+function resizeMirror() {
+  if (!mirrorCanvas) return;
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  mirrorCanvas.width = Math.max(1, Math.floor(mirrorCanvas.clientWidth * dpr));
+  mirrorCanvas.height = Math.max(1, Math.floor(mirrorCanvas.clientHeight * dpr));
+  drawMirror();
+}
+window.addEventListener("resize", resizeMirror);
+
+socket.on("game:mirror", (frame) => {
+  mirrorFrame = frame;
+  drawMirror();
+
+  // Pulsing chip when YOU are outside the TV frame (and not finished)
+  if (offscreenChip && myPlayer && frame && frame.cam) {
+    const me = (frame.players || []).find((p) => p.n === myPlayer.name);
+    if (me) {
+      const off = me.x < frame.cam.x - 30 || me.x > frame.cam.x + frame.cam.w + 30;
+      offscreenChip.classList.toggle("hidden", !off || !!me.fin);
+    }
+  }
+});
+
+function myMirrorName() {
+  return myPlayer ? myPlayer.name : null;
+}
+
+function drawMirror() {
+  if (!mirrorCanvas) return;
+  const ctx = mirrorCanvas.getContext("2d");
+  if (!ctx) return;
+  const W = mirrorCanvas.width;
+  const H = mirrorCanvas.height;
+
+  // Night-ballroom sky
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, "#1b1544");
+  grad.addColorStop(0.65, "#241d52");
+  grad.addColorStop(1, "#141033");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  if (!MIRROR_LEVEL) return;
+
+  const meName = myMirrorName();
+  const me = mirrorFrame
+    ? (mirrorFrame.players || []).find((p) => p.n === meName)
+    : null;
+  const center = me ? me.x : 0;
+  const left = mirrorClamp(center - MIRROR_VIEW_W / 2, 0, Math.max(0, MIRROR_WORLD_W - MIRROR_VIEW_W));
+
+  drawMirrorWorld(ctx, W, H, left, MIRROR_VIEW_W);
+
+  if (!mirrorFrame) return;
+
+  const scale = W / MIRROR_VIEW_W;
+  const yOf = (y) => (y / 760) * H;
+  for (const p of mirrorFrame.players) {
+    const x = (p.x - left) * scale;
+    if (x < -20 || x > W + 20) continue;
+    const y = yOf(p.y);
+    const isMe = p.n === meName;
+
+    ctx.beginPath();
+    ctx.arc(x, y, isMe ? 11 : 8, 0, Math.PI * 2);
+    ctx.fillStyle = p.c || "#ffffff";
+    ctx.fill();
+    if (isMe) {
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = "#ffffff";
+      ctx.stroke();
+      ctx.fillStyle = "#fde047";
+      ctx.font = `900 ${Math.max(12, Math.floor(H * 0.028))}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillText("YOU", x, y - 20);
+    } else if (p.fin) {
+      ctx.fillStyle = "#4ade80";
+      ctx.font = `900 ${Math.max(12, Math.floor(H * 0.028))}px sans-serif`;
+      ctx.textAlign = "center";
+      ctx.fillText("✓", x, y - 18);
+    }
+  }
+}
+
+function drawMirrorWorld(ctx, W, H, left, viewW) {
+  const scale = W / viewW;
+  const yOf = (y) => (y / 760) * H;
+
+  // Ground strips (dark silhouette with a lit top edge)
+  for (const g of MIRROR_LEVEL.grounds) {
+    const x = (g.x - g.w / 2 - left) * scale;
+    const y = yOf(g.y - g.h / 2);
+    ctx.fillStyle = "#2f8f4e";
+    ctx.fillRect(x, y, g.w * scale, H - y);
+    ctx.fillStyle = "#3fd06e";
+    ctx.fillRect(x, y, g.w * scale, Math.max(3, H * 0.008));
+  }
+
+  // Stairs
+  for (const s of MIRROR_LEVEL.stairs) {
+    const x = (s.x - s.w / 2 - left) * scale;
+    const y = yOf(s.y - s.h / 2);
+    ctx.fillStyle = "#3aa75e";
+    ctx.fillRect(x, y, s.w * scale, Math.max(4, H * 0.012));
+  }
+
+  // Finish banner: pole + two-row checkerboard
+  const fx = (MIRROR_LEVEL.finishX - left) * scale;
+  if (fx > -30 && fx < W + 30) {
+    const top = yOf(200);
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(fx - 2, top, 4, H - top);
+    for (let row = 0; row < 2; row++) {
+      for (let col = 0; col < 6; col++) {
+        ctx.fillStyle = (row + col) % 2 === 0 ? "#111111" : "#f8fafc";
+        ctx.fillRect(fx - 27 + col * 9, top + row * 8, 9, 8);
+      }
+    }
+  }
+}

@@ -2,55 +2,64 @@
 // Wobble Dash - game.js
 // The Phaser 3 obstacle course that runs on the BIG SCREEN.
 // Plain English guide:
-//   - The phone sends "player:input" to the server; the server
-//     forwards it to the big screen as "game:input".
+//   - Phones send "player:input" -> server -> "game:input" -> us.
 //   - This file keeps a table of inputs keyed by player name.
 //   - Phaser reads that table every frame and moves the characters.
+//   - The camera frames the WHOLE group (adaptive zoom + edge arrows).
+//   - A tiny "mirror frame" is broadcast ~12x/second so each phone
+//     can draw a dim "YOUR VIEW" strip behind its controls.
 //   - Characters are original, cute rounded blobs (no copyrighted art).
 // ============================================================
 
 window.WobbleGame = (function () {
-  const WORLD_W = 3600; // level length in pixels
+  // The level is data (public/js/levels.js), shared with the phone mirror.
+  const LEVEL = (window.WOBBLE_LEVELS && window.WOBBLE_LEVELS[0]) || {
+    worldWidth: 3600, killY: 760, roundSeconds: 60, finishX: 3380,
+    grounds: [], stairs: [], mover: null, hammers: [], spin: null,
+    checkpoints: [40], name: "Wobble Dash",
+  };
+  const WORLD_W = LEVEL.worldWidth;
   const WORLD_H = 640; // canvas height
-  const ROUND_SECONDS = 60; // round timer
-  const KILL_Y = 760; // fall below this and you respawn at your checkpoint
+  const ROUND_SECONDS = LEVEL.roundSeconds;
+  const KILL_Y = LEVEL.killY;
+  const FINISH_X = LEVEL.finishX;
 
   // Inputs sent by the phones, keyed by lowercase player name.
-  // e.g. inputs["sam"] = { x: 0.8, y: 0, jump: true, dive: false }
   const inputs = {};
   const ZERO = { x: 0, y: 0, jump: false, dive: false };
   let sceneRef = null; // the live CourseScene, set in create()
 
-  let hooks = { onStatus: function () {} };
+  let hooks = { onStatus: function () {}, onMirror: function () {} };
   let entities = []; // one entry per player
   let finishedOrder = [];
   let phase = "boot"; // boot -> countdown -> racing -> done
   let roundEndsAt = 0;
   let goOverlayTimer = null;
+  let lastMirrorEmit = 0;
+  let lastArrowUpdate = 0;
 
   // HUD elements cached on start
   let hudTimer = null;
   let hudQualified = null;
   let countdownOverlay = null;
+  let edgeArrowsEl = null;
 
   // ============================================================
   // PUBLIC ENTRY POINT
-  // Called by js/host.js when the server echoes "game:start".
-  // players: [{ name, colorHex, colorName, ... }]
   // ============================================================
   function start(players, passedHooks) {
-    hooks = passedHooks || { onStatus: function () {} };
+    hooks = passedHooks || { onStatus: function () {}, onMirror: function () {} };
 
     hudTimer = document.getElementById("hudTimer");
     hudQualified = document.getElementById("hudQualified");
     countdownOverlay = document.getElementById("countdownOverlay");
+    edgeArrowsEl = document.getElementById("edgeArrows");
     const hudRound = document.getElementById("hudRound");
-    if (hudRound) hudRound.textContent = "Round 1 · Obstacle Race";
+    if (hudRound) hudRound.textContent = LEVEL.name;
     if (hudTimer) hudTimer.textContent = String(ROUND_SECONDS);
     if (hudQualified) hudQualified.textContent = `Finished 0/${players.length}`;
 
     // Listen for the phone inputs the server forwards to us.
-    // (socket itself lives in host.js; we grab messages via a shared handler)
     if (typeof window.__wobbleAttachInput === "function") {
       window.__wobbleAttachInput((data) => {
         if (!data || !data.name) return;
@@ -83,7 +92,6 @@ window.WobbleGame = (function () {
       scene: [CourseScene],
     };
 
-    // Stash the roster where the scene can read it.
     window.__wobbleRoster = players;
     // eslint-disable-next-line no-new
     new Phaser.Game(config);
@@ -102,6 +110,27 @@ window.WobbleGame = (function () {
     }
   }
 
+  // Helper: broadcast a lightweight position snapshot for the phone mirrors.
+  function sendMirrorFrame() {
+    if (!sceneRef) return;
+    const cam = sceneRef.cameras.main;
+    const frame = {
+      cam: { x: Math.round(cam.scrollX), w: Math.round(1280 / cam.zoom) },
+      players: entities.map((e) => ({
+        n: e.spec.name,
+        c: e.spec.colorHex,
+        x: Math.round(e.img.x),
+        y: Math.round(e.img.y),
+        fin: e.finished ? 1 : 0,
+      })),
+    };
+    try {
+      hooks.onMirror(frame);
+    } catch (e) {
+      /* mirror is optional; never break the game over it */
+    }
+  }
+
   // ============================================================
   // THE OBSTACLE RACE SCENE
   // ============================================================
@@ -117,6 +146,7 @@ window.WobbleGame = (function () {
       this.checkpoints = null;
       this.finishZone = null;
       this.playerGroup = null;
+      this.arrowChips = {}; // entity name -> DOM chip
     }
 
     create() {
@@ -124,9 +154,13 @@ window.WobbleGame = (function () {
       finishedOrder = [];
       entities = [];
       sceneRef = this;
+      this.arrowChips = {};
+      lastMirrorEmit = 0;
+      lastArrowUpdate = 0;
 
       this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H + 200);
       this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
+      this.cameras.main.setZoom(1);
 
       this.drawScenery();
       this.buildCourse();
@@ -136,10 +170,8 @@ window.WobbleGame = (function () {
 
     // ---------- Background art: sun, clouds, hills ----------
     drawScenery() {
-      // Sun
       this.add.circle(1150, 90, 60, 0xffd93d).setScrollFactor(0.2);
 
-      // Clouds (soft white ellipses)
       const cloudSpots = [
         [200, 90, 120], [520, 60, 90], [900, 130, 150],
         [1400, 80, 110], [2000, 120, 140], [2700, 70, 100], [3300, 110, 130],
@@ -148,7 +180,6 @@ window.WobbleGame = (function () {
         this.add.ellipse(x, y, w, w * 0.42, 0xffffff, 0.85).setScrollFactor(0.4);
       }
 
-      // Distant hills
       this.add.circle(350, 620, 260, 0x4c9e57).setScrollFactor(0.6);
       this.add.circle(1150, 640, 320, 0x4c9e57).setScrollFactor(0.6);
       this.add.circle(2050, 620, 280, 0x4c9e57).setScrollFactor(0.6);
@@ -165,13 +196,11 @@ window.WobbleGame = (function () {
       const baseColor = Phaser.Display.Color.ValueToColor(colorHex).color;
       const dark = darkenHex(baseColor, 0.65);
 
-      // Body
       g.fillStyle(baseColor, 1);
       g.lineStyle(4, dark, 1);
       g.fillCircle(cx, cy, r);
       g.strokeCircle(cx, cy, r);
 
-      // Eyes (white + dark pupils)
       const eyeY = cy - 5;
       g.fillStyle(0xffffff, 1);
       g.fillCircle(cx - 11, eyeY, 7);
@@ -180,13 +209,11 @@ window.WobbleGame = (function () {
       g.fillCircle(cx - 10, eyeY + 1, 3.4);
       g.fillCircle(cx + 12, eyeY + 1, 3.4);
 
-      // Smile
       g.lineStyle(3.5, dark, 1);
       g.beginPath();
       g.arc(cx, cy + 9, 9, Phaser.Math.DegToRad(15), Phaser.Math.DegToRad(165), false);
       g.strokePath();
 
-      // Blush
       g.fillStyle(0xffffff, 0.35);
       g.fillCircle(cx - 17, cy + 6, 3.5);
       g.fillCircle(cx + 17, cy + 6, 3.5);
@@ -209,81 +236,79 @@ window.WobbleGame = (function () {
       return img;
     }
 
-    // ---------- The course layout ----------
+    // ---------- The course layout (data-driven from levels.js) ----------
     buildCourse() {
-      // Static ground strips. Gaps between them are pits of doom.
       this.statics = this.physics.add.staticGroup();
       const groundTop = 0x55b85f;
       const groundBottom = 0x7a4b2a;
-      const strips = [
-        ["g1", 330, 610, 660, 100],   // start platform
-        ["g2", 1190, 610, 740, 100],  // hammer alley
-        ["g3", 2090, 610, 620, 100],  // spinning bar zone
-        ["g4", 3180, 610, 840, 100],  // finish floor
-      ];
-      for (const [key, x, y, w, h] of strips) {
-        this.statics.add(this.makeStaticRect(key, x, y, w, h, groundTop, groundBottom));
+
+      // Ground strips from the level data
+      LEVEL.grounds.forEach((s, i) => {
+        this.statics.add(this.makeStaticRect("ground_" + i, s.x, s.y, s.w, s.h, groundTop, groundBottom));
+      });
+
+      // Stair steps
+      LEVEL.stairs.forEach((s, i) => {
+        this.statics.add(this.makeStaticRect("stair_" + i, s.x, s.y, s.w, s.h, groundTop, groundBottom));
+      });
+
+      // ----- Vertical moving platform -----
+      if (LEVEL.mover) {
+        const m = LEVEL.mover;
+        const mg = this.make.graphics({ x: 0, y: 0, add: false });
+        mg.fillStyle(0xf5a623, 1);
+        mg.fillRoundedRect(0, 0, m.w, m.h, 10);
+        mg.generateTexture("moverVert", m.w, m.h);
+        mg.destroy();
+        const mover = this.physics.add.image(m.x, m.y, "moverVert");
+        mover.body.setImmovable(true);
+        mover.body.setAllowGravity(false);
+        mover.setDepth(2);
+        mover.setVelocityY(-m.speed);
+        this.movers.push({ img: mover, axis: m.axis, min: m.min, max: m.max, speed: m.speed });
       }
 
-      // Stair platforms between g3 and g4
-      this.statics.add(this.makeStaticRect("stairA", 2465, 470, 130, 26, 0x55b85f, 0x7a4b2a));
-      this.statics.add(this.makeStaticRect("stairB", 2625, 385, 130, 26, 0x55b85f, 0x7a4b2a));
+      // ----- Hammers -----
+      LEVEL.hammers.forEach((h, i) => {
+        this.makeHammer("hammerBall_" + i, "hammerArm_" + i, h.x, h.y, h.arm, h.swingSpeed, h.phase);
+      });
 
-      // ----- Vertical moving platform over the g2→g3 gap -----
-      const mg = this.make.graphics({ x: 0, y: 0, add: false });
-      mg.fillStyle(0xf5a623, 1);
-      mg.fillRoundedRect(0, 0, 130, 24, 10);
-      mg.generateTexture("moverVert", 130, 24);
-      mg.destroy();
-      const mover = this.physics.add.image(1670, 460, "moverVert");
-      mover.body.setImmovable(true);
-      mover.body.setAllowGravity(false);
-      mover.setDepth(2);
-      mover.setVelocityY(-150);
-      this.movers.push({ img: mover, axis: "y", min: 330, max: 520, speed: 150 });
+      // ----- Spinning bar -----
+      if (LEVEL.spin) {
+        const s = LEVEL.spin;
+        const sg = this.make.graphics({ x: 0, y: 0, add: false });
+        sg.fillStyle(0xe74c3c, 1);
+        sg.fillRoundedRect(0, 0, s.armLen, 12, 6);
+        sg.generateTexture("spinArm", s.armLen, 12);
+        sg.destroy();
+        this.spinPivot = { x: s.x, y: s.y, armLen: s.armLen, speed: s.speed, angle: 0 };
+        this.spinArmA = this.add.image(s.x, s.y, "spinArm").setOrigin(0, 0.5).setDepth(2);
+        this.spinArmB = this.add.image(s.x, s.y, "spinArm").setOrigin(0, 0.5).setDepth(2);
+        this.add.circle(s.x, s.y, 18, 0xc0392b).setDepth(3);
 
-      // ----- Hammers (swinging ball on an arm) on g2 -----
-      // Pivots sit low so the ball dips through the player corridor.
-      this.makeHammer("hammerBall", "hammerArm", 1030, 400, 150, 0.9, 0.0);
-      this.makeHammer("hammerBall2", "hammerArm2", 1385, 405, 160, 1.1, 1.7);
-
-      // ----- Spinning bar on g3 -----
-      const sg = this.make.graphics({ x: 0, y: 0, add: false });
-      sg.fillStyle(0xe74c3c, 1);
-      sg.fillRoundedRect(0, 0, 125, 12, 6);
-      sg.generateTexture("spinArm", 125, 12);
-      sg.destroy();
-      this.spinPivot = { x: 2095, y: 430, armLen: 125, speed: 1.7, angle: 0 };
-      // Two visual arms
-      this.spinArmA = this.add.image(2095, 430, "spinArm").setOrigin(0, 0.5).setDepth(2);
-      this.spinArmB = this.add.image(2095, 430, "spinArm").setOrigin(0, 0.5).setDepth(2);
-      this.add.circle(2095, 430, 18, 0xc0392b).setDepth(3);
-      // Four hit circles along the bar (physics)
-      const bg = this.make.graphics({ x: 0, y: 0, add: false });
-      bg.fillStyle(0xffc46b, 1);
-      bg.fillCircle(16, 16, 16);
-      bg.generateTexture("hazardBit", 32, 32);
-      bg.destroy();
-      this.hazardGroup = this.hazardGroup || this.physics.add.group(); // never wipe the hammers' group!
-      for (let i = 0; i < 4; i++) {
-        const bit = this.physics.add.image(2095, 430, "hazardBit");
-        bit.body.setCircle(16, 0, 0);
-        bit.body.setAllowGravity(false);
-        bit.body.setImmovable(true);
-        bit.setDepth(3);
-        this.spinBits.push(bit);
-        this.hazardGroup.add(bit);
+        const bg = this.make.graphics({ x: 0, y: 0, add: false });
+        bg.fillStyle(0xffc46b, 1);
+        bg.fillCircle(16, 16, 16);
+        bg.generateTexture("hazardBit", 32, 32);
+        bg.destroy();
+        this.hazardGroup = this.hazardGroup || this.physics.add.group(); // never wipe the hammers' group!
+        for (let i = 0; i < 4; i++) {
+          const bit = this.physics.add.image(s.x, s.y, "hazardBit");
+          bit.body.setCircle(16, 0, 0);
+          bit.body.setAllowGravity(false);
+          bit.body.setImmovable(true);
+          bit.setDepth(3);
+          this.spinBits.push(bit);
+          this.hazardGroup.add(bit);
+        }
       }
-
-      this.checkpoints = []; // invisible zones, filled just below, with static bodies
 
       // ----- Checkpoint flags -----
-      const cpXs = [40, 900, 1830, 2820];
-      cpXs.forEach((x, i) => {
+      this.checkpoints = []; // invisible zones, filled here, with static bodies
+      LEVEL.checkpoints.forEach((x, i) => {
         const zone = this.add.zone(x + 35, 400, 80, 400);
         this.physics.add.existing(zone, true); // invisible static body
         this.checkpoints.push(zone);
-        // Little flag so players can see checkpoints
         const pole = this.add.rectangle(x + 10, 480, 6, 160, 0x8e6e3a);
         const flag = this.add.triangle(x + 32, 415, 0, 0, 44, 12, 0, 24, i === 0 ? 0x2ecc71 : 0x3498db);
         pole.setDepth(1);
@@ -291,8 +316,7 @@ window.WobbleGame = (function () {
       });
 
       // ----- Finish line -----
-      const fx = 3380;
-      // Pole + checkered banner
+      const fx = FINISH_X;
       this.add.rectangle(fx - 45, 430, 8, 300, 0xdddddd).setDepth(1);
       this.add.rectangle(fx + 45, 430, 8, 300, 0xdddddd).setDepth(1);
       const banner = this.add.graphics().setDepth(1);
@@ -302,24 +326,18 @@ window.WobbleGame = (function () {
           banner.fillRect(fx - 45 + col * 15, 265 + row * 15, 15, 15);
         }
       }
-      // Trigger zone (invisible)
       const zone = this.add.zone(fx, 480, 110, 380);
       this.finishZone = this.physics.add.existing(zone, true);
-
-      // Collisions with statics and movers are wired in spawnPlayers(),
-      // once the player group exists.
     }
 
     // ---------- Build one swinging hammer ----------
     makeHammer(ballKey, armKey, px, py, armLen, swingSpeed, phaseOffset) {
-      // Arm texture (drawn once per hammer)
       const g = this.make.graphics({ x: 0, y: 0, add: false });
       g.fillStyle(0xb8b8b8, 1);
       g.fillRoundedRect(0, 0, armLen, 14, 7);
       g.generateTexture(armKey, armLen, 14);
       g.destroy();
 
-      // Ball texture
       const bg = this.make.graphics({ x: 0, y: 0, add: false });
       bg.fillStyle(0x4a4a4a, 1);
       bg.fillCircle(30, 30, 28);
@@ -328,8 +346,7 @@ window.WobbleGame = (function () {
       bg.generateTexture(ballKey, 60, 60);
       bg.destroy();
 
-      // Visual parts: crane pole from the sky, mount, arm and ball
-      this.add.rectangle(px, py / 2, 10, py, 0x8a8a8a).setDepth(1); // pole
+      this.add.rectangle(px, py / 2, 10, py, 0x8a8a8a).setDepth(1); // crane pole
       this.add.circle(px, py, 14, 0x8e44ad).setDepth(3); // pivot mount
       const arm = this.add.image(px, py, armKey).setOrigin(0, 0.5).setDepth(2);
       const ball = this.physics.add.image(px, py + armLen, ballKey);
@@ -359,8 +376,9 @@ window.WobbleGame = (function () {
         img.setMaxVelocity(720, 1300);
         img.setDepth(5);
 
+        const label = spec.name + (spec.isBot ? " 🤖" : spec.isPad ? " 🎮" : "");
         const nameText = this.add
-          .text(spawnX, 420, spec.name + (spec.isBot ? " 🤖" : spec.isPad ? " 🎮" : ""), {
+          .text(spawnX, 420, label, {
             fontFamily: "Verdana, sans-serif",
             fontSize: "15px",
             color: "#ffffff",
@@ -387,16 +405,15 @@ window.WobbleGame = (function () {
           prevDive: false,
           finished: false,
           finishRank: 0,
-          botJumpFrames: 0, // AI bots: how long the current jump pulse lasts
-          botLastJump: 0,   // AI bots: time of the last jump (ms)
-          stuckTime: 0,     // AI bots: seconds spent nearly immobile
+          botJumpFrames: 0,    // AI bots: how long the current jump pulse lasts
+          botLastJump: 0,      // AI bots: time of the last jump (ms)
+          stuckTime: 0,        // AI bots: seconds spent nearly immobile
         };
         img.__entity = entity;
         entities.push(entity);
         this.playerGroup.add(img);
       });
 
-      // Wire up the player-player knockback now that the group exists
       this.physics.add.collider(this.playerGroup, this.playerGroup, this.onPlayerBump, null, this);
       if (this.statics) this.physics.add.collider(this.playerGroup, this.statics);
       if (this.movers.length) {
@@ -405,31 +422,12 @@ window.WobbleGame = (function () {
       if (this.hazardGroup) {
         this.physics.add.overlap(this.playerGroup, this.hazardGroup, this.onHazardHit, null, this);
       }
-      if (this.checkpoints) {
+      if (this.checkpoints && this.checkpoints.length) {
         this.physics.add.overlap(this.playerGroup, this.checkpoints, this.onCheckpoint, null, this);
       }
       if (this.finishZone) {
         this.physics.add.overlap(this.playerGroup, this.finishZone, this.onFinish, null, this);
       }
-    }
-
-    // ---------- Emote bubble above a player's head ----------
-    showEmoteBubble(name, emoji) {
-      const key = String(name || "").toLowerCase();
-      const e = entities.find((en) => en.spec.name.toLowerCase() === key);
-      if (!e) return;
-      const bubble = this.add
-        .text(e.img.x, e.img.y - 66, emoji, { fontSize: "38px" })
-        .setOrigin(0.5, 1)
-        .setDepth(20);
-      this.tweens.add({
-        targets: bubble,
-        y: bubble.y - 70,
-        alpha: 0,
-        duration: 1500,
-        ease: "Sine.easeOut",
-        onComplete: () => bubble.destroy(),
-      });
     }
 
     // ---------- 3 … 2 … 1 … GO ----------
@@ -461,7 +459,6 @@ window.WobbleGame = (function () {
       if (!countdownOverlay) return;
       countdownOverlay.textContent = text;
       countdownOverlay.classList.remove("hidden");
-      // restart the pop animation
       countdownOverlay.style.animation = "none";
       void countdownOverlay.offsetWidth;
       countdownOverlay.style.animation = "";
@@ -472,13 +469,31 @@ window.WobbleGame = (function () {
       countdownOverlay.classList.add("hidden");
     }
 
+    // ---------- Emote bubble above a player's head ----------
+    showEmoteBubble(name, emoji) {
+      const key = String(name || "").toLowerCase();
+      const e = entities.find((en) => en.spec.name.toLowerCase() === key);
+      if (!e) return;
+      const bubble = this.add
+        .text(e.img.x, e.img.y - 66, emoji, { fontSize: "38px" })
+        .setOrigin(0.5, 1)
+        .setDepth(20);
+      this.tweens.add({
+        targets: bubble,
+        y: bubble.y - 70,
+        alpha: 0,
+        duration: 1500,
+        ease: "Sine.easeOut",
+        onComplete: () => bubble.destroy(),
+      });
+    }
+
     // ---------- Decide which input each entity uses this frame ----------
-    // Phone players -> the "game:input" table; the on-screen pad ->
-    // window.__wobblePadInput; AI bots -> a dumb-but-lovable policy.
     inputFor(e, time, grounded) {
       if (e.spec.isPad) return window.__wobblePadInput || ZERO;
 
       if (e.spec.isBot) {
+        // Dumb-but-lovable AI: run right, hop sometimes, unstick when stuck.
         let jump = false;
         if (e.botJumpFrames > 0) {
           jump = true;
@@ -524,6 +539,7 @@ window.WobbleGame = (function () {
       b.bumpCooldown = 0.6;
       this.squash(a);
       this.squash(b);
+      if (window.SFX) SFX.bump();
     }
 
     // ---------- Hazard hit (hammer ball or spinning bar bits) ----------
@@ -532,7 +548,6 @@ window.WobbleGame = (function () {
       if (!e || e.finished) return;
       if (e.invuln > 0 || e.hazardCooldown > 0) return;
 
-      // Knock the player away from the way they were travelling (or random if still)
       const vx = e.img.body.velocity.x;
       const dir = Math.abs(vx) > 20 ? Math.sign(vx) : Math.random() < 0.5 ? -1 : 1;
 
@@ -546,7 +561,6 @@ window.WobbleGame = (function () {
 
     setStumble(e, seconds) {
       e.stumble = Math.max(e.stumble, seconds);
-      // Little cartwheel wobble
       this.tweens.add({
         targets: e.img,
         angle: { from: -18, to: 18 },
@@ -589,7 +603,6 @@ window.WobbleGame = (function () {
       e.nameText.setText(`${e.spec.name} ✓`);
       e.nameText.setColor("#2ecc71");
 
-      // Celebration hop
       this.tweens.add({
         targets: e.img,
         y: e.img.y - 40,
@@ -600,7 +613,6 @@ window.WobbleGame = (function () {
 
       sendStatus(e.spec.name, "finished");
 
-      // Everyone across?
       if (finishedOrder.length === entities.length) {
         this.endRound("allFinished");
       }
@@ -612,7 +624,6 @@ window.WobbleGame = (function () {
       phase = "done";
       if (goOverlayTimer) goOverlayTimer.remove();
 
-      // Finishers first (in order), then the rest by whoever got furthest
       const finished = entities
         .filter((e) => e.finished)
         .sort((a, b) => a.finishRank - b.finishRank);
@@ -647,14 +658,39 @@ window.WobbleGame = (function () {
         if (remainingMs <= 0) this.endRound("time");
       }
 
-      // ----- Camera follows the group -----
-      if (entities.length > 0) {
-        let sum = 0;
-        for (const e of entities) sum += e.img.x;
-        const avg = sum / entities.length;
-        const targetX = Phaser.Math.Clamp(avg - 480, 0, WORLD_W - 1280);
+      // ----- Camera: adaptively frame the whole group -----
+      // Target = midpoint between front-most and back-most racer,
+      // zoom-out as they spread so more of the field stays visible.
+      const racers = entities.filter((e) => !e.finished);
+      const focus = racers.length > 0 ? racers : entities;
+      if (focus.length > 0) {
+        let minX = Infinity, maxX = -Infinity;
+        for (const e of focus) {
+          if (e.img.x < minX) minX = e.img.x;
+          if (e.img.x > maxX) maxX = e.img.x;
+        }
+        const mid = (minX + maxX) / 2;
+        const spread = maxX - minX;
+        const zoomTarget = Phaser.Math.Clamp(1.06 - spread / 2400, 0.55, 1);
+
         const cam = this.cameras.main;
-        cam.scrollX += (targetX - cam.scrollX) * 0.07;
+        cam.setZoom(cam.zoom + (zoomTarget - cam.zoom) * 0.05);
+        const wVis = 1280 / cam.zoom;
+        const maxScroll = Math.max(0, WORLD_W - wVis);
+        const targetScrollX = Phaser.Math.Clamp(mid - wVis / 2, 0, maxScroll);
+        cam.scrollX += (targetScrollX - cam.scrollX) * 0.08;
+      }
+
+      // ----- Edge arrows for racers outside the frame (10x/sec) -----
+      if (edgeArrowsEl && time - lastArrowUpdate > 100) {
+        lastArrowUpdate = time;
+        this.updateEdgeArrows();
+      }
+
+      // ----- Mirror frames for the phone "YOUR VIEW" (12x/sec) -----
+      if ((phase === "racing" || phase === "done") && time - lastMirrorEmit > 80) {
+        lastMirrorEmit = time;
+        sendMirrorFrame();
       }
 
       // ----- Animate hazards -----
@@ -664,7 +700,6 @@ window.WobbleGame = (function () {
 
       // ----- Move each player -----
       for (const e of entities) {
-        // Cooldown timers
         if (e.invuln > 0) e.invuln -= dt;
         if (e.hazardCooldown > 0) e.hazardCooldown -= dt;
         if (e.bumpCooldown > 0) e.bumpCooldown -= dt;
@@ -705,8 +740,6 @@ window.WobbleGame = (function () {
         e.img.setVelocityX(vx);
 
         // Jump: input buffering + coyote time.
-        // A tap is remembered for ~130ms and fires the moment you're
-        // grounded — mashing or early taps always feel fair.
         const jumpNow = !!input.jump;
         if (jumpNow) e.jumpBuffer = 0.13;
         else e.jumpBuffer = Math.max(0, e.jumpBuffer - dt);
@@ -745,15 +778,14 @@ window.WobbleGame = (function () {
           });
         }
 
+        // Deterministic finish: crossing the banner counts
+        if (phase !== "done" && !e.finished && e.img.x >= FINISH_X - 34) {
+          this.onFinish(e.img);
+        }
+
         // Keep players inside the world horizontally
         if (e.img.x < 14) body.reset(14, e.img.y);
         else if (e.img.x > WORLD_W - 14) body.reset(WORLD_W - 14, e.img.y);
-
-        // Deterministic finish: crossing the banner counts,
-        // even if the invisible zone never fires
-        if (phase !== "done" && !e.finished && e.img.x >= 3346) {
-          this.onFinish(e.img);
-        }
 
         // Invulnerability shimmer
         e.img.setAlpha(e.invuln > 0 ? (Math.floor(time / 120) % 2 === 0 ? 0.4 : 1) : 1);
@@ -761,6 +793,56 @@ window.WobbleGame = (function () {
         // Name tag follows the head
         e.nameText.setPosition(e.img.x, e.img.y - 46);
       }
+    }
+
+    // ---------- Edge arrows: point to racers outside the frame ----------
+    updateEdgeArrows() {
+      const cam = this.cameras.main;
+      const viewLeft = cam.scrollX;
+      const viewRight = cam.scrollX + 1280 / cam.zoom;
+
+      const offLeft = [];
+      const offRight = [];
+      for (const e of entities) {
+        if (e.finished) continue;
+        if (e.img.x < viewLeft + 20) offLeft.push(e);
+        else if (e.img.x > viewRight - 20) offRight.push(e);
+      }
+      // Front-most first on the right, furthest-back first on the left
+      offLeft.sort((a, b) => b.img.x - a.img.x);
+      offRight.sort((a, b) => a.img.x - b.img.x);
+
+      const wanted = new Set([...offLeft, ...offRight].map((e) => e.spec.name));
+
+      // Hide chips that aren't needed anymore
+      for (const name of Object.keys(this.arrowChips)) {
+        if (!wanted.has(name)) {
+          this.arrowChips[name].remove();
+          delete this.arrowChips[name];
+        }
+      }
+
+      offLeft.forEach((e, i) => this.placeArrowChip(e, "left", i));
+      offRight.forEach((e, i) => this.placeArrowChip(e, "right", i));
+    }
+
+    placeArrowChip(e, side, index) {
+      let chip = this.arrowChips[e.spec.name];
+      if (!chip) {
+        chip = document.createElement("div");
+        chip.className = "edge-arrow";
+        chip.innerHTML =
+          `<span class="edge-avatar" style="background:${e.spec.colorHex}">${escapeHtml(e.spec.name.charAt(0).toUpperCase())}</span>` +
+          `<span class="edge-name">${escapeHtml(e.spec.name)}</span>` +
+          `<span class="edge-dir">${side === "left" ? "◀" : "▶"}</span>`;
+        edgeArrowsEl.appendChild(chip);
+        this.arrowChips[e.spec.name] = chip;
+      }
+      chip.classList.toggle("side-left", side === "left");
+      chip.classList.toggle("side-right", side === "right");
+      // Stack chips vertically so several fit without overlapping
+      chip.style.top = 34 + index * 11 + "%";
+      chip.querySelector(".edge-dir").textContent = side === "left" ? "◀" : "▶";
     }
 
     // ---------- Hammer swing ----------
@@ -821,6 +903,12 @@ window.WobbleGame = (function () {
     const g = Math.floor(((color >> 8) & 0xff) * factor);
     const b = Math.floor((color & 0xff) * factor);
     return (r << 16) | (g << 8) | b;
+  }
+
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+    }[c]));
   }
 
   // Public emote entry: host.js calls this when a phone sends an emote.
