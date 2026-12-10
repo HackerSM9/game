@@ -1,0 +1,375 @@
+// ============================================================
+// Wobble Dash - server.js
+// ------------------------------------------------------------
+// This file is the "post office" for the game.
+// It does NOT run the game logic. It only:
+//   1. Creates rooms (with a 4-letter code)
+//   2. Relays messages between the big screen (host) and phones
+//   3. Keeps track of who is in each room (name + color)
+//   4. Lets a disconnected player reclaim their character
+//      if they rejoin with the same name within 60 seconds
+//
+// Run with:  npm start
+// Then open: http://<your-laptop-IP>:3000/host.html
+// ============================================================
+
+const express = require("express");
+const http = require("http");
+const { Server } = require("socket.io");
+const QRCode = require("qrcode");
+const os = require("os");
+const crypto = require("crypto");
+const path = require("path");
+
+// ---------- Settings ----------
+const PORT = process.env.PORT || 3000;
+const MAX_PLAYERS = 8; // room supports 2 to 8 players
+const MIN_PLAYERS = 2; // need at least 2 to start
+const RECLAIM_WINDOW_MS = 60 * 1000; // 60 seconds to reclaim a character
+
+// 8 bright, easy-to-tell-apart colors. Each player gets one automatically.
+const COLORS = [
+  { name: "Ruby Red", hex: "#e74c3c" },
+  { name: "Sky Blue", hex: "#3498db" },
+  { name: "Lime Green", hex: "#2ecc71" },
+  { name: "Sunny Yellow", hex: "#f1c40f" },
+  { name: "Grape Purple", hex: "#9b59b6" },
+  { name: "Tangerine", hex: "#e67e22" },
+  { name: "Bubblegum Pink", hex: "#fd79a8" },
+  { name: "Ocean Teal", hex: "#00cec9" },
+];
+
+// Letters that are easy to read on a phone. No I, O, 0, 1 (easy to confuse).
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+// ---------- Find this computer's Wi-Fi IP ----------
+// The QR code must point to this IP so phones on the same Wi-Fi can reach us.
+// We prefer 192.168.x.x (most home routers), then 10.x, then 172.16-31.x.
+function getLanIp() {
+  const nets = os.networkInterfaces();
+  const candidates = [];
+  for (const name of Object.keys(nets)) {
+    for (const net of nets[name] || []) {
+      if (net.family === "IPv4" && !net.internal) {
+        let score = 3;
+        if (net.address.startsWith("192.168.")) score = 0;
+        else if (net.address.startsWith("10.")) score = 1;
+        else if (/^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(net.address)) score = 2;
+        candidates.push({ address: net.address, score });
+      }
+    }
+  }
+  candidates.sort((a, b) => a.score - b.score);
+  return candidates.length > 0 ? candidates[0].address : "localhost";
+}
+
+const LAN_IP = getLanIp();
+
+// ---------- Room helpers ----------
+function makeRoomCode() {
+  // Make a 4-letter code that is not already in use.
+  while (true) {
+    let code = "";
+    for (let i = 0; i < 4; i++) {
+      code += CODE_ALPHABET[Math.floor(Math.random() * CODE_ALPHABET.length)];
+    }
+    if (!rooms.has(code)) return code;
+  }
+}
+
+function makeToken() {
+  // A secret token so only the real host screen can reclaim a room.
+  return crypto.randomBytes(8).toString("hex");
+}
+
+function publicPlayerList(room) {
+  // Only send the fields the screens need. Never send socket IDs to other players.
+  return Array.from(room.players.values()).map((p) => ({
+    name: p.name,
+    colorName: p.color.name,
+    colorHex: p.color.hex,
+    ready: p.ready,
+    connected: p.connected,
+  }));
+}
+
+function broadcastPlayerList(roomCode) {
+  const room = rooms.get(roomCode);
+  if (!room) return;
+  io.to("room:" + roomCode).emit("room:playerList", {
+    code: roomCode,
+    players: publicPlayerList(room),
+    connectedCount: Array.from(room.players.values()).filter((p) => p.connected)
+      .length,
+    maxPlayers: MAX_PLAYERS,
+    minPlayers: MIN_PLAYERS,
+  });
+}
+
+function pickFreeColor(room) {
+  // Give the player the first color nobody else is using (even if disconnected).
+  const used = new Set(Array.from(room.players.values()).map((p) => p.color.hex));
+  for (const c of COLORS) {
+    if (!used.has(c.hex)) return c;
+  }
+  return null; // room is full
+}
+
+// ---------- Express + Socket.IO setup ----------
+const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
+
+// Serve everything in /public (host.html, controller.html, css, js)
+app.use(express.static(path.join(__dirname, "public")));
+
+// Opening http://<IP>:3000/ goes straight to the big-screen page.
+app.get("/", (req, res) => {
+  res.sendFile(path.join(__dirname, "public", "host.html"));
+});
+
+// Tiny health check (useful for testing: curl http://<IP>:3000/api/health)
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true, ip: LAN_IP, port: PORT, rooms: rooms.size });
+});
+
+// rooms: Map of roomCode -> room object
+// room = { code, hostToken, hostSocketId, state, players: Map(socketId -> player), timers }
+const rooms = new Map();
+
+// ---------- Socket.IO: the message handling ----------
+io.on("connection", (socket) => {
+  console.log("A screen connected:", socket.id);
+
+  // ---- HOST: create a new room ----
+  socket.on("host:createRoom", async () => {
+    const code = makeRoomCode();
+    const hostToken = makeToken();
+    const room = {
+      code,
+      hostToken,
+      hostSocketId: socket.id,
+      state: "lobby", // "lobby" for now; M3/M4 will add "playing"
+      players: new Map(),
+      hostTimer: null,
+    };
+    rooms.set(code, room);
+    socket.join("room:" + code);
+    socket.data.role = "host";
+    socket.data.roomCode = code;
+
+    const joinUrl = `http://${LAN_IP}:${PORT}/controller.html?room=${code}`;
+    let qrDataUrl = "";
+    try {
+      qrDataUrl = await QRCode.toDataURL(joinUrl, { width: 260, margin: 1 });
+    } catch (e) {
+      console.error("QR error:", e.message);
+    }
+
+    socket.emit("host:roomCreated", {
+      code,
+      joinUrl,
+      qrDataUrl,
+      lanIp: LAN_IP,
+      port: PORT,
+      hostToken,
+      maxPlayers: MAX_PLAYERS,
+      minPlayers: MIN_PLAYERS,
+    });
+    broadcastPlayerList(code);
+    console.log(`Room ${code} created. Join URL: ${joinUrl}`);
+  });
+
+  // ---- HOST: reclaim a room after a refresh ----
+  // The host page saves {code, hostToken} in sessionStorage, so a refresh
+  // can take the room back within the 60-second window.
+  socket.on("host:reclaim", async ({ code, hostToken } = {}) => {
+    const room = rooms.get((code || "").toUpperCase());
+    if (!room || room.hostToken !== hostToken) {
+      socket.emit("host:error", {
+        message: "Room not found. A new room was created for you.",
+      });
+      // Fall back to creating a fresh room so the host is never stuck.
+      socket.emit("host:createRoom");
+      return;
+    }
+    if (room.hostTimer) clearTimeout(room.hostTimer);
+    room.hostSocketId = socket.id;
+    socket.join("room:" + room.code);
+    socket.data.role = "host";
+    socket.data.roomCode = room.code;
+
+    const joinUrl = `http://${LAN_IP}:${PORT}/controller.html?room=${room.code}`;
+    let qrDataUrl = "";
+    try {
+      qrDataUrl = await QRCode.toDataURL(joinUrl, { width: 260, margin: 1 });
+    } catch (e) {
+      console.error("QR error:", e.message);
+    }
+    socket.emit("host:roomCreated", {
+      code: room.code,
+      joinUrl,
+      qrDataUrl,
+      lanIp: LAN_IP,
+      port: PORT,
+      hostToken: room.hostToken,
+      maxPlayers: MAX_PLAYERS,
+      minPlayers: MIN_PLAYERS,
+    });
+    broadcastPlayerList(room.code);
+    console.log(`Room ${room.code} reclaimed by host ${socket.id}`);
+  });
+
+  // ---- PLAYER: join a room ----
+  socket.on("player:join", ({ code, name } = {}) => {
+    const roomCode = (code || "").toUpperCase().trim();
+    const cleanName = (name || "").trim().slice(0, 12);
+    const room = rooms.get(roomCode);
+
+    if (!room) {
+      socket.emit("player:error", { message: "Room not found. Check the code." });
+      return;
+    }
+    if (!cleanName) {
+      socket.emit("player:error", { message: "Please enter a name." });
+      return;
+    }
+
+    // Reclaim: same name (case-insensitive) from a disconnected player.
+    for (const p of room.players.values()) {
+      if (!p.connected && p.name.toLowerCase() === cleanName.toLowerCase()) {
+        if (p.timer) clearTimeout(p.timer);
+        room.players.delete(p.socketId);
+        p.socketId = socket.id;
+        p.connected = true;
+        p.ready = false;
+        room.players.set(socket.id, p);
+        socket.join("room:" + roomCode);
+        socket.data.role = "player";
+        socket.data.roomCode = roomCode;
+        socket.emit("player:joined", {
+          code: roomCode,
+          player: { name: p.name, colorName: p.color.name, colorHex: p.color.hex },
+        });
+        broadcastPlayerList(roomCode);
+        console.log(`${p.name} reclaimed their character in room ${roomCode}`);
+        return;
+      }
+    }
+
+    // Name already taken by someone still connected?
+    for (const p of room.players.values()) {
+      if (p.connected && p.name.toLowerCase() === cleanName.toLowerCase()) {
+        socket.emit("player:error", { message: "That name is taken. Pick another." });
+        return;
+      }
+    }
+
+    // Room full?
+    if (room.players.size >= MAX_PLAYERS) {
+      socket.emit("player:error", { message: "This room is full (8 players)." });
+      return;
+    }
+
+    const color = pickFreeColor(room);
+    if (!color) {
+      socket.emit("player:error", { message: "This room is full (8 players)." });
+      return;
+    }
+
+    const player = {
+      socketId: socket.id,
+      name: cleanName,
+      color,
+      ready: false,
+      connected: true,
+      timer: null,
+    };
+    room.players.set(socket.id, player);
+    socket.join("room:" + roomCode);
+    socket.data.role = "player";
+    socket.data.roomCode = roomCode;
+
+    socket.emit("player:joined", {
+      code: roomCode,
+      player: { name: player.name, colorName: color.name, colorHex: color.hex },
+    });
+    broadcastPlayerList(roomCode);
+    console.log(`${player.name} joined room ${roomCode} as ${color.name}`);
+  });
+
+  // ---- PLAYER: toggle Ready ----
+  socket.on("player:setReady", ({ ready } = {}) => {
+    const roomCode = socket.data.roomCode;
+    const room = rooms.get(roomCode);
+    if (!room) return;
+    const player = room.players.get(socket.id);
+    if (!player) return;
+    player.ready = !!ready;
+    broadcastPlayerList(roomCode);
+  });
+
+  // ---- HOST: start the game ----
+  // In M1 this just tells everyone "game starting" so we can test the flow.
+  // In M3/M4 the host will use this to launch the Phaser race.
+  socket.on("host:start", () => {
+    const roomCode = socket.data.roomCode;
+    const room = rooms.get(roomCode);
+    if (!room || room.hostSocketId !== socket.id) return;
+    const connected = Array.from(room.players.values()).filter((p) => p.connected);
+    if (connected.length < MIN_PLAYERS) {
+      socket.emit("host:error", {
+        message: `Need at least ${MIN_PLAYERS} players to start.`,
+      });
+      return;
+    }
+    room.state = "playing";
+    io.to("room:" + roomCode).emit("game:start", {
+      code: roomCode,
+      players: publicPlayerList(room),
+    });
+    console.log(`Room ${roomCode}: game starting with ${connected.length} players`);
+  });
+
+  // ---- DISCONNECT: keep the slot for 60 seconds ----
+  socket.on("disconnect", () => {
+    const roomCode = socket.data.roomCode;
+    const room = rooms.get(roomCode);
+    if (!room) return;
+
+    if (socket.data.role === "host") {
+      room.hostSocketId = null;
+      io.to("room:" + roomCode).emit("room:hostDisconnected", { code: roomCode });
+      console.log(`Host of room ${roomCode} disconnected (60s to reclaim)`);
+      room.hostTimer = setTimeout(() => {
+        rooms.delete(roomCode);
+        console.log(`Room ${roomCode} expired (host never returned)`);
+      }, RECLAIM_WINDOW_MS);
+    }
+
+    if (socket.data.role === "player") {
+      const player = room.players.get(socket.id);
+      if (!player) return;
+      player.connected = false;
+      player.ready = false;
+      broadcastPlayerList(roomCode);
+      console.log(`${player.name} disconnected from room ${roomCode} (60s to reclaim)`);
+      player.timer = setTimeout(() => {
+        room.players.delete(socket.id);
+        broadcastPlayerList(roomCode);
+        console.log(`${player.name} removed from room ${roomCode} (timeout)`);
+      }, RECLAIM_WINDOW_MS);
+    }
+  });
+});
+
+// ---------- Start the server ----------
+server.listen(PORT, "0.0.0.0", () => {
+  console.log("========================================");
+  console.log("  Wobble Dash server is running!");
+  console.log("  Big screen:  http://" + LAN_IP + ":" + PORT + "/host.html");
+  console.log("  Phones must be on the SAME Wi-Fi.");
+  console.log("  (If the IP looks wrong, find yours with:");
+  console.log("   Windows: ipconfig |  Mac: ifconfig |  Linux: hostname -I )");
+  console.log("========================================");
+});

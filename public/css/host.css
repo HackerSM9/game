@@ -1,0 +1,178 @@
+/* Wobble Dash - big screen styles (plain CSS, no framework) */
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+  background: #1a1a2e;
+  color: #f5f5f5;
+  min-height: 100vh;
+}
+
+header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 24px;
+  background: #16213e;
+}
+
+header h1 {
+  margin: 0;
+  font-size: 2rem;
+  letter-spacing: 2px;
+  color: #ffd93d;
+}
+
+.conn {
+  padding: 6px 14px;
+  border-radius: 20px;
+  background: #e74c3c;
+  font-weight: bold;
+}
+.conn.ok { background: #2ecc71; }
+
+main {
+  display: flex;
+  gap: 24px;
+  padding: 24px;
+  max-width: 1100px;
+  margin: 0 auto;
+  flex-wrap: wrap;
+}
+
+.panel {
+  flex: 1;
+  min-width: 300px;
+  background: #16213e;
+  border-radius: 16px;
+  padding: 24px;
+  text-align: center;
+}
+
+.panel h2 { margin-top: 0; }
+
+#qrImg {
+  width: 220px;
+  height: 220px;
+  background: #fff;
+  border-radius: 12px;
+  padding: 8px;
+}
+
+.codeLabel {
+  margin-top: 16px;
+  text-transform: uppercase;
+  letter-spacing: 2px;
+  color: #aaa;
+}
+
+#roomCode {
+  font-size: 3.5rem;
+  font-weight: 900;
+  letter-spacing: 12px;
+  color: #ffd93d;
+}
+
+.url {
+  margin-top: 8px;
+  font-size: 0.9rem;
+  color: #7ec8e3;
+  word-break: break-all;
+}
+
+.hint { color: #aaa; font-size: 0.9rem; }
+.error { color: #ff6b6b; min-height: 1.2em; margin-top: 8px; }
+
+#playerList {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+  text-align: left;
+}
+
+#playerList li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: #0f3460;
+  border-radius: 10px;
+  font-size: 1.1rem;
+}
+
+#playerList .dot {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  border: 2px solid #fff;
+}
+
+#playerList .ready {
+  margin-left: auto;
+  font-size: 0.85rem;
+  font-weight: bold;
+  color: #2ecc71;
+}
+#playerList .waiting {
+  margin-left: auto;
+  font-size: 0.85rem;
+  color: #aaa;
+}
+#playerList .offline {
+  margin-left: auto;
+  font-size: 0.85rem;
+  color: #ff6b6b;
+}
+
+#startBtn {
+  width: 100%;
+  padding: 16px;
+  font-size: 1.3rem;
+  font-weight: bold;
+  border: none;
+  border-radius: 12px;
+  background: #2ecc71;
+  color: #fff;
+  cursor: pointer;
+}
+#startBtn:disabled {
+  background: #555;
+  cursor: not-allowed;
+}
+#startBtn:not(:disabled):hover { background: #27ae60; }
+
+.hidden { display: none !important; }
+
+#startedOverlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.7);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.overlayCard {
+  background: #16213e;
+  padding: 32px;
+  border-radius: 16px;
+  text-align: center;
+  max-width: 420px;
+}
+.overlayCard button {
+  padding: 12px 24px;
+  font-size: 1rem;
+  border: none;
+  border-radius: 10px;
+  background: #3498db;
+  color: #fff;
+  cursor: pointer;
+}
+
+/* On small screens, stack the two panels */
+@media (max-width: 700px) {
+  main { flex-direction: column; }
+  #roomCode { font-size: 2.5rem; }
+}

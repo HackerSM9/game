@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!-- Big screen: allow scaling, but keep it simple -->
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Wobble Dash — Big Screen</title>
+  <link rel="stylesheet" href="css/host.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top bar: game name + connection status -->
+    <header>
+      <h1>WOBBLE DASH</h1>
+      <div id="connStatus" class="conn">Connecting…</div>
+    </header>
+
+    <!-- Main lobby area -->
+    <main>
+      <!-- Left: join info (QR + code + URL) -->
+      <section id="joinPanel" class="panel">
+        <h2>Scan to join!</h2>
+        <img id="qrImg" alt="QR code to join" />
+        <div class="codeLabel">Room code</div>
+        <div id="roomCode">----</div>
+        <div id="joinUrl" class="url"></div>
+        <p class="hint">Phones must be on the same Wi-Fi as this screen.</p>
+        <div id="hostError" class="error"></div>
+      </section>
+
+      <!-- Right: live player list + Start button -->
+      <section id="playersPanel" class="panel">
+        <h2>Players <span id="playerCount">0/8</span></h2>
+        <ul id="playerList"></ul>
+        <button id="startBtn" disabled>Start Game</button>
+        <p class="hint" id="startHint">Need at least 2 players to start.</p>
+      </section>
+    </main>
+
+    <!-- Overlay shown when the host presses Start (M1 test message) -->
+    <div id="startedOverlay" class="hidden">
+      <div class="overlayCard">
+        <h2>Game starting!</h2>
+        <p>M1 check: lobby + join works. The obstacle course arrives in M3.</p>
+        <button id="backBtn">Back to lobby</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Socket.IO client (served by our own server) -->
+  <script src="/socket.io/socket.io.js"></script>
+  <!-- Phaser 3 (used from M3 onwards; harmless to load now) -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+  <script src="js/host.js"></script>
+</body>
+</html>

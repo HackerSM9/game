@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <!--
+    Phone controller page.
+    - user-scalable=no + maximum-scale=1 stops pinch-zoom on the buttons
+    - viewport-fit=cover helps on phones with notches
+  -->
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+  />
+  <!-- Ask the browser to keep the screen awake (not all browsers honor this) -->
+  <meta name="theme-color" content="#1a1a2e" />
+  <title>Wobble Dash — Controller</title>
+  <link rel="stylesheet" href="css/controller.css" />
+</head>
+<body>
+  <div id="app">
+
+    <!-- ===== SCREEN 1: join form (shown first) ===== -->
+    <section id="joinScreen" class="screen">
+      <h1 class="logo">WOBBLE<br />DASH</h1>
+
+      <form id="joinForm" autocomplete="off">
+        <label for="roomInput">Room code</label>
+        <input
+          id="roomInput"
+          name="room"
+          maxlength="4"
+          placeholder="ABCD"
+          autocapitalize="characters"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+          required
+        />
+
+        <label for="nameInput">Your name</label>
+        <input
+          id="nameInput"
+          name="name"
+          maxlength="12"
+          placeholder="Speedy Sam"
+          autocomplete="off"
+          autocorrect="off"
+          spellcheck="false"
+          required
+        />
+
+        <button type="submit" id="joinBtn">Join Game</button>
+        <div id="joinError" class="error"></div>
+      </form>
+
+      <p class="smallHint">
+        Tip: the room code is shown on the big screen next to the QR code.
+      </p>
+    </section>
+
+    <!-- ===== SCREEN 2: lobby (after joining) ===== -->
+    <section id="lobbyScreen" class="screen hidden">
+      <div class="playerCard">
+        <div id="playerDot" class="bigDot"></div>
+        <div>
+          <div id="playerName" class="playerName">Player</div>
+          <div id="playerColor" class="playerColor">Color</div>
+        </div>
+      </div>
+
+      <p id="lobbyStatus" class="lobbyStatus">Waiting for the host to start…</p>
+      <button id="readyBtn" class="bigBtn readyOff">I'm Ready!</button>
+
+      <div id="hostGone" class="error hidden">
+        Host screen disconnected. Waiting for it to come back…
+      </div>
+    </section>
+
+    <!-- ===== SCREEN 3: in-game controller (M2 will fill this in) ===== -->
+    <section id="gameScreen" class="screen hidden">
+      <div class="statusBar">
+        <span id="gamePlayerName">Player</span>
+        <span id="gameStatus" class="statusRacing">Racing</span>
+      </div>
+
+      <!-- Landscape layout: joystick left, buttons right -->
+      <div class="controls">
+        <!-- Virtual joystick zone (left thumb) -->
+        <div id="joyZone" class="joyZone">
+          <div class="joyBase">
+            <div id="joyStick" class="joyStick"></div>
+          </div>
+          <div class="zoneLabel">MOVE</div>
+        </div>
+
+        <!-- Buttons zone (right thumb) -->
+        <div class="buttonsZone">
+          <button id="diveBtn" class="actionBtn diveBtn">DIVE</button>
+          <button id="jumpBtn" class="actionBtn jumpBtn">JUMP</button>
+        </div>
+      </div>
+
+      <div id="reconnectNote" class="reconnectNote hidden">
+        Disconnected — trying to rejoin…
+      </div>
+    </section>
+  </div>
+
+  <!-- Socket.IO client (served by our own server) -->
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="js/controller.js"></script>
+</body>
+</html>

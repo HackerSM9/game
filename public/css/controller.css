@@ -1,0 +1,262 @@
+/* Wobble Dash - phone controller styles */
+/* Dark background, big touch targets, no scrolling, no selection. */
+* {
+  box-sizing: border-box;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;              /* no scrolling */
+  overscroll-behavior: none;     /* no pull-to-refresh */
+  touch-action: none;            /* stop browser gestures on controls */
+  background: #1a1a2e;
+  color: #f5f5f5;
+  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+#app { width: 100vw; height: 100vh; }
+
+.screen {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+.hidden { display: none !important; }
+
+/* ---------- Join screen ---------- */
+.logo {
+  text-align: center;
+  color: #ffd93d;
+  font-size: 2.4rem;
+  line-height: 1.1;
+  letter-spacing: 4px;
+  margin: 0 0 24px;
+}
+
+#joinForm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(90vw, 340px);
+}
+
+#joinForm label {
+  font-size: 0.85rem;
+  color: #aaa;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+#joinForm input {
+  font-size: 1.4rem;
+  padding: 14px;
+  border-radius: 12px;
+  border: 2px solid #3498db;
+  background: #16213e;
+  color: #fff;
+  text-align: center;
+  letter-spacing: 4px;
+}
+#joinForm input:focus {
+  outline: none;
+  border-color: #ffd93d;
+}
+
+#joinBtn {
+  margin-top: 8px;
+  padding: 16px;
+  font-size: 1.3rem;
+  font-weight: bold;
+  border: none;
+  border-radius: 12px;
+  background: #2ecc71;
+  color: #fff;
+  cursor: pointer;
+}
+#joinBtn:active { background: #27ae60; }
+
+.error {
+  color: #ff6b6b;
+  text-align: center;
+  min-height: 1.3em;
+  margin-top: 4px;
+}
+.smallHint {
+  color: #888;
+  font-size: 0.8rem;
+  margin-top: 20px;
+  text-align: center;
+  max-width: 320px;
+}
+
+/* ---------- Lobby screen ---------- */
+.playerCard {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  background: #16213e;
+  border-radius: 16px;
+  padding: 18px 28px;
+  margin-bottom: 16px;
+}
+.bigDot {
+  width: 70px;
+  height: 70px;
+  border-radius: 50%;
+  background: #3498db;
+  border: 3px solid #fff;
+}
+.playerName { font-size: 1.6rem; font-weight: bold; }
+.playerColor { color: #aaa; }
+
+.lobbyStatus { color: #ffd93d; font-size: 1.1rem; margin: 8px 0 16px; }
+
+.bigBtn {
+  padding: 18px 48px;
+  font-size: 1.4rem;
+  font-weight: bold;
+  border: none;
+  border-radius: 14px;
+  color: #fff;
+  cursor: pointer;
+}
+.readyOff { background: #3498db; }
+.readyOn { background: #2ecc71; }
+
+/* ---------- In-game screen (M2 fills this in) ---------- */
+.statusBar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  width: 100%;
+  padding: 6px 12px;
+  background: #16213e;
+  border-radius: 10px;
+  font-size: 0.95rem;
+}
+.statusRacing { color: #2ecc71; font-weight: bold; }
+
+.controls {
+  flex: 1;
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 12px;
+}
+
+.joyZone {
+  position: relative;
+  width: 46%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.zoneLabel {
+  position: absolute;
+  bottom: 4px;
+  left: 12px;
+  color: #555;
+  font-size: 0.75rem;
+  letter-spacing: 2px;
+}
+.joyBase {
+  width: 34vmin;
+  height: 34vmin;
+  max-width: 170px;
+  max-height: 170px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.08);
+  border: 3px solid rgba(255, 255, 255, 0.15);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.joyStick {
+  width: 14vmin;
+  height: 14vmin;
+  max-width: 72px;
+  max-height: 72px;
+  border-radius: 50%;
+  background: #ffd93d;
+  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.5);
+  transition: transform 0.05s linear;
+}
+
+.buttonsZone {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 18px;
+  padding-right: 8px;
+}
+.actionBtn {
+  border: none;
+  border-radius: 50%;
+  color: #fff;
+  font-weight: 900;
+  letter-spacing: 1px;
+  cursor: pointer;
+  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.35);
+}
+.actionBtn:active { transform: translateY(4px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
+.jumpBtn {
+  width: 24vmin;
+  height: 24vmin;
+  max-width: 130px;
+  max-height: 130px;
+  font-size: 1.5rem;
+  background: #e74c3c;
+}
+.diveBtn {
+  width: 17vmin;
+  height: 17vmin;
+  max-width: 92px;
+  max-height: 92px;
+  font-size: 1rem;
+  background: #9b59b6;
+  align-self: flex-end;
+  margin-bottom: 4vmin;
+}
+
+.reconnectNote {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #e74c3c;
+  padding: 6px 16px;
+  border-radius: 8px;
+  font-size: 0.85rem;
+}
+
+/* ---------- Portrait: nudge to landscape ---------- */
+@media (orientation: portrait) {
+  #gameScreen .controls {
+    opacity: 0.35; /* dim controls and show the hint below */
+  }
+  #gameScreen::after {
+    content: "Rotate your phone sideways!";
+    position: absolute;
+    top: 40%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    background: #ffd93d;
+    color: #1a1a2e;
+    font-weight: bold;
+    padding: 12px 20px;
+    border-radius: 12px;
+    font-size: 1.1rem;
+  }
+}
