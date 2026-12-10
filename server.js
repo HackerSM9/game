@@ -64,7 +64,6 @@ function getLanIp() {
 }
 
 const LAN_IP = getLanIp();
-
 // ---------- Public URL (for internet hosting) ----------
 // Locally, the QR points at http://<LAN-IP>:<PORT> like before.
 // When the game is deployed to a public host, set the PUBLIC_URL
@@ -121,6 +120,13 @@ function pickFreeColor(room) {
     if (!used.has(c.hex)) return c;
   }
   return null; // room is full
+}
+
+// Clamp a joystick axis to [-1, 1]. Nonsense values become 0.
+function clampAxis(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return 0;
+  return Math.max(-1, Math.min(1, n));
 }
 
 // ---------- Express + Socket.IO setup ----------
@@ -314,16 +320,18 @@ io.on("connection", (socket) => {
   });
 
   // ---- HOST: start the game ----
-  // In M1 this just tells everyone "game starting" so we can test the flow.
-  // In M3/M4 the host will use this to launch the Phaser race.
-  socket.on("host:start", () => {
+  // In M1 this just told everyone "game starting".
+  // Now it launches the Phaser race on the big screen.
+  // "solo" lets ONE player start for testing (skip the 2-player rule).
+  socket.on("host:start", ({ solo } = {}) => {
     const roomCode = socket.data.roomCode;
     const room = rooms.get(roomCode);
     if (!room || room.hostSocketId !== socket.id) return;
     const connected = Array.from(room.players.values()).filter((p) => p.connected);
-    if (connected.length < MIN_PLAYERS) {
+    const soloOk = solo === true && connected.length >= 1;
+    if (connected.length < MIN_PLAYERS && !soloOk) {
       socket.emit("host:error", {
-        message: `Need at least ${MIN_PLAYERS} players to start.`,
+        message: `Need at least ${MIN_PLAYERS} players to start (tick “Solo tester” for a 1-player test).`,
       });
       return;
     }
@@ -331,8 +339,41 @@ io.on("connection", (socket) => {
     io.to("room:" + roomCode).emit("game:start", {
       code: roomCode,
       players: publicPlayerList(room),
+      solo: soloOk,
     });
-    console.log(`Room ${roomCode}: game starting with ${connected.length} players`);
+    console.log(`Room ${roomCode}: game starting with ${connected.length} player(s)${soloOk ? " (solo tester)" : ""}`);
+  });
+
+  // ---- PLAYER: relay joystick input to the big screen ----
+  // Phones send ~25 messages/second with {x, y, jump, dive}.
+  // The server sanitizes and forwards them to the host, nothing else.
+  socket.on("player:input", (data = {}) => {
+    const roomCode = socket.data.roomCode;
+    const room = rooms.get(roomCode);
+    if (!room) return;
+    const player = room.players.get(socket.id);
+    if (!player) return;
+    const hostId = room.hostSocketId;
+    if (!hostId) return;
+    io.to(hostId).emit("game:input", {
+      name: player.name,
+      x: clampAxis(data.x),
+      y: clampAxis(data.y),
+      jump: !!data.jump,
+      dive: !!data.dive,
+    });
+  });
+
+  // ---- HOST: push a status change (Racing / Finished / Eliminated) to phones ----
+  socket.on("host:playerStatus", ({ name, status } = {}) => {
+    const roomCode = socket.data.roomCode;
+    const room = rooms.get(roomCode);
+    if (!room || room.hostSocketId !== socket.id) return;
+    if (typeof name !== "string" || typeof status !== "string") return;
+    socket.to("room:" + roomCode).emit("game:status", {
+      name: name.slice(0, 12),
+      status: status.slice(0, 20),
+    });
   });
 
   // ---- DISCONNECT: keep the slot for 60 seconds ----

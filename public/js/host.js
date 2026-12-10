@@ -4,7 +4,9 @@
 //   - creating (or reclaiming) a room
 //   - showing the QR code, room code and join URL
 //   - showing the live player list
-//   - enabling the Start button when enough players join
+//   - the Start button (plus a "Solo tester" option for 1-player tests)
+//   - switching from the lobby to the Phaser race when the game starts
+//   - showing the results overlay when the round ends
 // ============================================================
 
 // If we already had a room before a page refresh, sessionStorage
@@ -13,7 +15,11 @@ const savedSession = JSON.parse(sessionStorage.getItem("wobbledash_host") || "nu
 
 const socket = io();
 
-// Grab all the page elements once, up front.
+// js/game.js (the Phaser scene) registers a handler here for the
+// "game:input" messages the server forwards from the phones.
+window.__wobbleAttachInput = (handler) => socket.on("game:input", handler);
+
+// ----- Lobby elements -----
 const connStatus = document.getElementById("connStatus");
 const qrImg = document.getElementById("qrImg");
 const roomCodeEl = document.getElementById("roomCode");
@@ -23,8 +29,16 @@ const playerCountEl = document.getElementById("playerCount");
 const startBtn = document.getElementById("startBtn");
 const startHint = document.getElementById("startHint");
 const hostError = document.getElementById("hostError");
-const startedOverlay = document.getElementById("startedOverlay");
-const backBtn = document.getElementById("backBtn");
+const lobbyMain = document.getElementById("lobbyMain");
+const soloToggle = document.getElementById("soloToggle");
+
+// ----- Game / results elements -----
+const gameSection = document.getElementById("gameSection");
+const quitGameBtn = document.getElementById("quitGameBtn");
+const resultsOverlay = document.getElementById("resultsOverlay");
+const resultsTitle = document.getElementById("resultsTitle");
+const resultsList = document.getElementById("resultsList");
+const playAgainBtn = document.getElementById("playAgainBtn");
 
 let minPlayers = 2; // server tells us the real value
 let currentPlayers = [];
@@ -34,8 +48,7 @@ socket.on("connect", () => {
   connStatus.textContent = "Connected";
   connStatus.classList.add("ok");
 
-  // If we have a saved session, try to take our room back.
-  // Otherwise ask the server for a brand-new room.
+  // If we have a saved session, try to take our room back before playing.
   if (savedSession && savedSession.code && savedSession.hostToken) {
     socket.emit("host:reclaim", savedSession);
   } else {
@@ -82,21 +95,64 @@ socket.on("room:hostDisconnected", () => {
   connStatus.classList.remove("ok");
 });
 
-// ---------- Game start (M1: just shows an overlay) ----------
+// ---------- Game start ----------
+// The server echoes game:start to BOTH the big screen and the phones.
+// The big screen switches to the Phaser race; the phones switch to controls.
 socket.on("game:start", (data) => {
-  startedOverlay.classList.remove("hidden");
+  lobbyMain.classList.add("hidden");
+  gameSection.classList.remove("hidden");
+  // On status changes (finished etc.), tell the phones so their
+  // status line + vibration update.
+  WobbleGame.start(data.players || currentPlayers, {
+    onStatus: (name, status) => socket.emit("host:playerStatus", { name, status }),
+  });
 });
 
 startBtn.addEventListener("click", () => {
-  socket.emit("host:start");
+  // "solo" lets a single tester start the game on their own.
+  socket.emit("host:start", { solo: soloToggle.checked });
 });
 
-backBtn.addEventListener("click", () => {
-  startedOverlay.classList.add("hidden");
-  // The server set state to "playing", so ask for a fresh room next time.
-  sessionStorage.removeItem("wobbledash_host");
+soloToggle.addEventListener("change", () => updateStartButton(currentPlayers));
+
+quitGameBtn.addEventListener("click", () => {
+  // Simplest safe reset: reload -> brand-new room for the next party.
   location.reload();
 });
+
+playAgainBtn.addEventListener("click", () => {
+  location.reload();
+});
+
+// ---------- Round finished: show the results overlay ----------
+// js/game.js fires this window event when the race ends.
+window.addEventListener("wobble:results", (event) => {
+  const { results, reason } = event.detail;
+  resultsTitle.textContent =
+    reason === "time" ? "Time's Up!" : "Round Complete!";
+  resultsList.innerHTML = "";
+  results.forEach((entry, index) => {
+    const li = document.createElement("li");
+    if (!entry.finished) li.classList.add("unfinished");
+    const medal = ["🥇", "🥈", "🥉"][index] || `${index + 1}.`;
+    li.innerHTML =
+      `<span class="medal">${medal}</span>` +
+      `<span style="color:${entry.colorHex}">⬤</span> ${escapeHtml(entry.name)}` +
+      (entry.finished ? "" : " — DNF");
+    resultsList.appendChild(li);
+  });
+  resultsOverlay.classList.remove("hidden");
+});
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    '"': "&quot;",
+    "'": "&#39;",
+  }[c]));
+}
 
 // ---------- Draw the player list on screen ----------
 function renderPlayerList(players) {
@@ -145,11 +201,17 @@ function renderPlayerList(players) {
 // ---------- Enable / disable the Start button ----------
 function updateStartButton(players) {
   const connected = players.filter((p) => p.connected);
+  const solo = soloToggle.checked;
+  const needed = solo ? 1 : minPlayers;
   const allReady = connected.length > 0 && connected.every((p) => p.ready);
 
-  startBtn.disabled = connected.length < minPlayers;
-  if (connected.length < minPlayers) {
-    startHint.textContent = `Need at least ${minPlayers} players to start (you have ${connected.length}).`;
+  startBtn.disabled = connected.length < needed;
+  if (connected.length < needed) {
+    startHint.textContent = solo
+      ? "Waiting for at least 1 player…"
+      : `Need at least ${minPlayers} players to start (you have ${connected.length}).`;
+  } else if (solo) {
+    startHint.textContent = "Solo test: press Start when ready!";
   } else if (allReady) {
     startHint.textContent = "Everyone is ready! Press Start.";
   } else {

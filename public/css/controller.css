@@ -145,6 +145,13 @@ html, body {
   font-size: 0.95rem;
 }
 .statusRacing { color: #2ecc71; font-weight: bold; }
+.statusFinished { color: #00cec9; font-weight: bold; }
+.statusQualified { color: #ffd93d; font-weight: bold; }
+.statusEliminated { color: #ff6b6b; font-weight: bold; }
+.statusSpectating { color: #aaa; font-weight: bold; }
+
+/* Button pressed feedback (JS adds/removes .pressed) */
+.actionBtn.pressed { filter: brightness(1.25); transform: translateY(4px); box-shadow: 0 2px 0 rgba(0, 0, 0, 0.35); }
 
 .controls {
   flex: 1;

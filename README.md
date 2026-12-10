@@ -4,12 +4,18 @@ A local multiplayer party game in the spirit of Stumble Guys / Fall Guys.
 One big screen shows the course; each player's phone is their controller.
 No app install, no accounts, no internet needed — everything runs on your own Wi-Fi.
 
-## What works right now (M1: lobby)
+## What works right now (M1 lobby + M2 controller + M3 solo course)
 
 - Big screen (host): shows QR code, 4-letter room code and join URL
 - Phones: scan the QR (or type the URL), enter name, auto-assigned color
 - Live player list on the big screen, Ready button on phones
 - Start button on the big screen (enabled with 2+ players)
+- **Solo tester mode**: tick "Solo tester" on the big screen to start with 1 player (for testing)
+- Phone controller: virtual joystick (left) + JUMP (big) and DIVE buttons, ~25 inputs/sec
+- Phones vibrate on jump and on status changes (Android; iPhones silently skip vibration)
+- One playable side-scrolling course: hammers, spinning bar, moving platform,
+  checkpoints, finish line, knockback, stumble + squash-and-stretch wobble
+- Everything works fully offline — Phaser is vendored in `public/vendor/`
 - Reconnect: a phone that drops can rejoin with the same name within 60s
 
 ## Requirements
@@ -39,11 +45,27 @@ The server auto-detects this IP for the QR code, but if your network has
 multiple interfaces the printed IP may differ — use the manual lookup if
 phones can't connect.
 
-## Controls (from M2 onwards)
+## Controls
 
 - Left side of the phone: virtual joystick to move
 - Right side: JUMP button (big) and DIVE button
 - Landscape orientation is expected
+
+## Solo testing on one phone + one tablet
+
+1. Tablet = big screen (browser at the server URL).
+2. Phone = controller (Termux runs the server, or any laptop).
+3. On the big screen, tick **Solo tester** — the Start button enables with 1 player.
+4. Tap Start, then use the phone's joystick + JUMP to run the course.
+
+## Updating your clone
+
+```
+git pull origin arena/afe1ae91-game
+npm start
+```
+
+Then refresh the big screen.
 
 ## Notes & limitations
 
