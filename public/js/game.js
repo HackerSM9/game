@@ -18,6 +18,8 @@ window.WobbleGame = (function () {
   // Inputs sent by the phones, keyed by lowercase player name.
   // e.g. inputs["sam"] = { x: 0.8, y: 0, jump: true, dive: false }
   const inputs = {};
+  const ZERO = { x: 0, y: 0, jump: false, dive: false };
+  let sceneRef = null; // the live CourseScene, set in create()
 
   let hooks = { onStatus: function () {} };
   let entities = []; // one entry per player
@@ -121,6 +123,7 @@ window.WobbleGame = (function () {
       phase = "countdown";
       finishedOrder = [];
       entities = [];
+      sceneRef = this;
 
       this.physics.world.setBounds(0, 0, WORLD_W, WORLD_H + 200);
       this.cameras.main.setBounds(0, 0, WORLD_W, WORLD_H);
@@ -357,7 +360,7 @@ window.WobbleGame = (function () {
         img.setDepth(5);
 
         const nameText = this.add
-          .text(spawnX, 420, spec.name, {
+          .text(spawnX, 420, spec.name + (spec.isBot ? " 🤖" : spec.isPad ? " 🎮" : ""), {
             fontFamily: "Verdana, sans-serif",
             fontSize: "15px",
             color: "#ffffff",
@@ -383,6 +386,9 @@ window.WobbleGame = (function () {
           prevDive: false,
           finished: false,
           finishRank: 0,
+          botJumpFrames: 0, // AI bots: how long the current jump pulse lasts
+          botLastJump: 0,   // AI bots: time of the last jump (ms)
+          stuckTime: 0,     // AI bots: seconds spent nearly immobile
         };
         img.__entity = entity;
         entities.push(entity);
@@ -404,6 +410,25 @@ window.WobbleGame = (function () {
       if (this.finishZone) {
         this.physics.add.overlap(this.playerGroup, this.finishZone, this.onFinish, null, this);
       }
+    }
+
+    // ---------- Emote bubble above a player's head ----------
+    showEmoteBubble(name, emoji) {
+      const key = String(name || "").toLowerCase();
+      const e = entities.find((en) => en.spec.name.toLowerCase() === key);
+      if (!e) return;
+      const bubble = this.add
+        .text(e.img.x, e.img.y - 66, emoji, { fontSize: "38px" })
+        .setOrigin(0.5, 1)
+        .setDepth(20);
+      this.tweens.add({
+        targets: bubble,
+        y: bubble.y - 70,
+        alpha: 0,
+        duration: 1500,
+        ease: "Sine.easeOut",
+        onComplete: () => bubble.destroy(),
+      });
     }
 
     // ---------- 3 … 2 … 1 … GO ----------
@@ -428,6 +453,10 @@ window.WobbleGame = (function () {
     }
 
     showCountdown(text) {
+      if (window.SFX) {
+        if (text === "GO!") SFX.go();
+        else SFX.count();
+      }
       if (!countdownOverlay) return;
       countdownOverlay.textContent = text;
       countdownOverlay.classList.remove("hidden");
@@ -440,6 +469,36 @@ window.WobbleGame = (function () {
     hideCountdown() {
       if (!countdownOverlay) return;
       countdownOverlay.classList.add("hidden");
+    }
+
+    // ---------- Decide which input each entity uses this frame ----------
+    // Phone players -> the "game:input" table; the on-screen pad ->
+    // window.__wobblePadInput; AI bots -> a dumb-but-lovable policy.
+    inputFor(e, time, grounded) {
+      if (e.spec.isPad) return window.__wobblePadInput || ZERO;
+
+      if (e.spec.isBot) {
+        let jump = false;
+        if (e.botJumpFrames > 0) {
+          jump = true;
+          e.botJumpFrames -= 1;
+        } else if (grounded && time - e.botLastJump > 500) {
+          const speed = Math.abs(e.img.body.velocity.x);
+          const wantsHop = Math.random() < 0.013;
+          const stuckHop = speed < 30 && e.stuckTime > 2;
+          if (wantsHop || stuckHop) {
+            e.botJumpFrames = 2;
+            e.botLastJump = time;
+            e.stuckTime = 0;
+            jump = true;
+          }
+        }
+        if (Math.abs(e.img.body.velocity.x) < 30) e.stuckTime += 1 / 60;
+        else e.stuckTime = 0;
+        return { x: 1, y: 0, jump, dive: false };
+      }
+
+      return inputs[e.spec.name.toLowerCase()] || ZERO;
     }
 
     // ---------- Player vs player bump ----------
@@ -481,6 +540,7 @@ window.WobbleGame = (function () {
       this.setStumble(e, 0.5);
       e.hazardCooldown = 0.8;
       this.squash(e);
+      if (window.SFX) SFX.bonk();
     }
 
     setStumble(e, seconds) {
@@ -614,9 +674,11 @@ window.WobbleGame = (function () {
           continue;
         }
 
-        const input = inputs[e.spec.name.toLowerCase()] || { x: 0, y: 0, jump: false, dive: false };
         const body = e.img.body;
         const grounded = body.blocked.down || body.touching.down;
+        // Horses at the start line wait for GO!
+        let input = this.inputFor(e, time, grounded);
+        if (phase === "countdown") input = ZERO;
 
         // Horizontal movement with a "bouncy" ease-in
         let vx = body.velocity.x;
@@ -677,6 +739,12 @@ window.WobbleGame = (function () {
         // Keep players inside the world horizontally
         if (e.img.x < 14) body.reset(14, e.img.y);
         else if (e.img.x > WORLD_W - 14) body.reset(WORLD_W - 14, e.img.y);
+
+        // Deterministic finish: crossing the banner counts,
+        // even if the invisible zone never fires
+        if (phase !== "done" && !e.finished && e.img.x >= 3346) {
+          this.onFinish(e.img);
+        }
 
         // Invulnerability shimmer
         e.img.setAlpha(e.invuln > 0 ? (Math.floor(time / 120) % 2 === 0 ? 0.4 : 1) : 1);
@@ -746,6 +814,11 @@ window.WobbleGame = (function () {
     return (r << 16) | (g << 8) | b;
   }
 
+  // Public emote entry: host.js calls this when a phone sends an emote.
+  function showEmote(name, emoji) {
+    if (sceneRef && sceneRef.showEmoteBubble) sceneRef.showEmoteBubble(name, emoji);
+  }
+
   // What host.js calls:
-  return { start };
+  return { start, showEmote };
 })();

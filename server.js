@@ -137,9 +137,9 @@ const io = new Server(server);
 // Serve everything in /public (host.html, controller.html, css, js)
 app.use(express.static(path.join(__dirname, "public")));
 
-// Opening http://<IP>:3000/ goes straight to the big-screen page.
+// Opening http://<IP>:3000/ shows the landing page (Host or Controller choice).
 app.get("/", (req, res) => {
-  res.sendFile(path.join(__dirname, "public", "host.html"));
+  res.sendFile(path.join(__dirname, "public", "index.html"));
 });
 
 // Tiny health check (useful for testing: curl http://<IP>:3000/api/health)
@@ -374,6 +374,19 @@ io.on("connection", (socket) => {
       name: name.slice(0, 12),
       status: status.slice(0, 20),
     });
+  });
+
+  // ---- PLAYER: send an emote (🎉 etc.) — big screen shows it over the blob ----
+  const EMOTES = new Set(["🎉", "😱", "👏", "😂", "❤️", "😡", "🤯", "🐔"]);
+  socket.on("player:emote", ({ emoji } = {}) => {
+    const roomCode = socket.data.roomCode;
+    const room = rooms.get(roomCode);
+    if (!room) return;
+    const player = room.players.get(socket.id);
+    if (!player) return;
+    if (!EMOTES.has(emoji)) return; // only known emotes fly across the room
+    const hostId = room.hostSocketId;
+    if (hostId) io.to(hostId).emit("game:emote", { name: player.name, emoji });
   });
 
   // ---- DISCONNECT: keep the slot for 60 seconds ----

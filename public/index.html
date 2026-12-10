@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
+  />
+  <title>Wobble Dash — Couch Arena</title>
+  <style>
+    /* Offline-friendly: no external fonts, no frameworks */
+    * { box-sizing: border-box; user-select: none; -webkit-user-select: none; }
+    html, body {
+      margin: 0; width: 100%; height: 100%; overflow: hidden;
+      font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: radial-gradient(circle at 20% 20%, #3b82f6 0%, #1d4ed8 45%, #1e1b4b 100%);
+      color: #fff;
+    }
+    body::after { /* polka-dot sprinkle */
+      content: ""; position: fixed; inset: 0; pointer-events: none;
+      background-image: radial-gradient(rgba(255,255,255,0.10) 2px, transparent 2px);
+      background-size: 28px 28px;
+    }
+    .wrap { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 20px; text-align: center; }
+    .pill {
+      display: inline-block; background: #facc15; color: #422006;
+      font-weight: 900; font-size: 12px; letter-spacing: 2px; text-transform: uppercase;
+      padding: 6px 16px; border-radius: 999px; margin-bottom: 14px; box-shadow: 0 4px 0 #ca8a04;
+    }
+    h1 {
+      margin: 0 0 6px; font-size: clamp(48px, 11vw, 92px); font-weight: 900; line-height: 0.95;
+      letter-spacing: -1px; text-shadow: 0 6px 0 rgba(0,0,0,0.3); animation: floaty 3.2s ease-in-out infinite;
+    }
+    h1 .accent { color: #facc15; }
+    @keyframes floaty { 0%,100% { transform: translateY(0) rotate(-1deg); } 50% { transform: translateY(-10px) rotate(1deg); } }
+    p.lead { color: #bfdbfe; font-size: clamp(14px, 2.4vw, 19px); max-width: 620px; margin: 0 0 26px; font-weight: 600; }
+    .cards { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; }
+    .card {
+      width: 300px; background: rgba(255,255,255,0.12); backdrop-filter: blur(8px);
+      border: 2px solid rgba(255,255,255,0.25); border-radius: 24px; padding: 26px 22px;
+      display: flex; flex-direction: column; gap: 12px; align-items: center;
+      transition: transform 0.15s ease, border-color 0.15s ease;
+    }
+    .card:hover { transform: translateY(-4px); }
+    .card.host:hover { border-color: #facc15; }
+    .card.phone:hover { border-color: #38bdf8; }
+    .emoji { font-size: 52px; }
+    .card h2 { margin: 0; font-size: 24px; }
+    .card p { margin: 0; color: #dbeafe; font-size: 14px; line-height: 1.35; }
+    .btn {
+      display: block; text-decoration: none; width: 100%; text-align: center;
+      font-weight: 900; font-size: 16px; letter-spacing: 1px; text-transform: uppercase;
+      padding: 15px 10px; border-radius: 16px; color: #fff; border: none; cursor: pointer;
+      transition: transform 0.08s ease, box-shadow 0.08s ease;
+    }
+    .btn:active { transform: translateY(4px); }
+    .btn-yellow { background: linear-gradient(180deg, #fde047, #facc15); color: #422006; box-shadow: 0 6px 0 #ca8a04; }
+    .btn-yellow:active { box-shadow: 0 2px 0 #ca8a04; }
+    .btn-cyan { background: linear-gradient(180deg, #38bdf8, #0284c7); box-shadow: 0 6px 0 #0369a1; }
+    .btn-cyan:active { box-shadow: 0 2px 0 #0369a1; }
+    .foot { position: absolute; bottom: 14px; font-size: 12px; color: rgba(255,255,255,0.55); }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="pill">1 Big Screen • 2–8 Phones</div>
+    <h1>WOBBLE <span class="accent">DASH!</span></h1>
+    <p class="lead">Turn your tablet, TV, or phone into the arena screen — your friends' phones become jelly-bean gamepads. No installs. Same Wi-Fi. Chaos included.</p>
+
+    <div class="cards">
+      <!-- HOST: the big screen -->
+      <div class="card host">
+        <div class="emoji">📺</div>
+        <h2>Host Big Screen</h2>
+        <p>Open this on the <b>tablet / TV / phone</b> everyone watches. It creates the room code, QR and the whole race.</p>
+        <a class="btn btn-yellow" href="/host.html">Create Arena Room</a>
+      </div>
+
+      <!-- CONTROLLER: a phone pad -->
+      <div class="card phone">
+        <div class="emoji">📱</div>
+        <h2>Join as Controller</h2>
+        <p>Open this on a <b>phone</b>. Type the 4-letter code shown on the big screen and become a contestant.</p>
+        <a class="btn btn-cyan" href="/controller.html">Open Phone Pad</a>
+      </div>
+    </div>
+
+    <div class="foot">Wobble Dash — a party prototype • works fully on your own Wi-Fi</div>
+  </div>
+</body>
+</html>

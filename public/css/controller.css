@@ -248,6 +248,29 @@ html, body {
   font-size: 0.85rem;
 }
 
+/* ---------- Emote buttons ---------- */
+.emoteRow {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  align-items: center;
+  padding: 4px 0 2px;
+}
+.emoteBtn {
+  font-size: 1.35rem;
+  width: 52px;
+  height: 42px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.15s ease;
+}
+.emoteBtn:active {
+  transform: scale(1.35);
+  background: rgba(255, 255, 255, 0.25);
+}
+
 /* ---------- Portrait: nudge to landscape ---------- */
 @media (orientation: portrait) {
   #gameScreen .controls {

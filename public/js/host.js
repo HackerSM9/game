@@ -3,14 +3,12 @@
 // Runs on the BIG SCREEN. Handles:
 //   - creating (or reclaiming) a room
 //   - showing the QR code, room code and join URL
-//   - showing the live player list
-//   - the Start button (plus a "Solo tester" option for 1-player tests)
-//   - switching from the lobby to the Phaser race when the game starts
-//   - showing the results overlay when the round ends
+//   - rendering the player grid (real players + local AI bots + test pad)
+//   - the Start button (plus "Solo tester" for 1-player tests)
+//   - switching between lobby / game / results
+//   - copy-invite link, sound toggle, emotes over blobs
 // ============================================================
 
-// If we already had a room before a page refresh, sessionStorage
-// keeps { code, hostToken } so we can reclaim it within 60 seconds.
 const savedSession = JSON.parse(sessionStorage.getItem("wobbledash_host") || "null");
 
 const socket = io();
@@ -24,31 +22,57 @@ const connStatus = document.getElementById("connStatus");
 const qrImg = document.getElementById("qrImg");
 const roomCodeEl = document.getElementById("roomCode");
 const joinUrlEl = document.getElementById("joinUrl");
-const playerListEl = document.getElementById("playerList");
-const playerCountEl = document.getElementById("playerCount");
+const playerGridEl = document.getElementById("playerGrid");
+const playerCountBadge = document.getElementById("playerCountBadge");
 const startBtn = document.getElementById("startBtn");
 const startHint = document.getElementById("startHint");
 const hostError = document.getElementById("hostError");
 const lobbyMain = document.getElementById("lobbyMain");
 const soloToggle = document.getElementById("soloToggle");
+const addBotBtn = document.getElementById("addBotBtn");
+const clearBotsBtn = document.getElementById("clearBotsBtn");
+const padJoinBtn = document.getElementById("padJoinBtn");
+const copyCodeBtn2 = document.getElementById("copyCodeBtn2");
 
-// ----- Game / results elements -----
+// ----- Game / HUD / results elements -----
+const hudBar = document.getElementById("hudBar");
+const hudRoomCode = document.getElementById("hudRoomCode");
+const hudRound = document.getElementById("hudRound");
 const gameSection = document.getElementById("gameSection");
 const quitGameBtn = document.getElementById("quitGameBtn");
+const copyCodeBtn = document.getElementById("copyCodeBtn");
+const soundToggleBtn = document.getElementById("soundToggleBtn");
+const padToggleBtn = document.getElementById("padToggleBtn");
 const resultsOverlay = document.getElementById("resultsOverlay");
 const resultsTitle = document.getElementById("resultsTitle");
 const resultsList = document.getElementById("resultsList");
 const playAgainBtn = document.getElementById("playAgainBtn");
 
-let minPlayers = 2; // server tells us the real value
+let minPlayers = 2;
 let currentPlayers = [];
+let currentJoinUrl = "";
+
+// ----- Local actors (client-side only, never sent to the server) -----
+// AI bots: dumb racers that run right and hop randomly. Great for testing.
+// Test Pad: a virtual player driven by the on-screen mini pad in the corner.
+const BOT_COLORS = ["#e17055", "#6c5ce7", "#00b894", "#fdcb6e"];
+let bots = []; // { name, colorHex, colorName, isBot }
+let padJoined = false;
+const padPlayer = { name: "Pad", colorHex: "#ff9f43", colorName: "Test Pad", isPad: true };
+
+const MAX_BOTS = 4;
+
+function localActors() {
+  const actors = [...bots];
+  if (padJoined) actors.push(padPlayer);
+  return actors;
+}
 
 // ---------- When the connection opens ----------
 socket.on("connect", () => {
   connStatus.textContent = "Connected";
   connStatus.classList.add("ok");
 
-  // If we have a saved session, try to take our room back before playing.
   if (savedSession && savedSession.code && savedSession.hostToken) {
     socket.emit("host:reclaim", savedSession);
   } else {
@@ -57,20 +81,21 @@ socket.on("connect", () => {
 });
 
 socket.on("disconnect", () => {
-  connStatus.textContent = "Disconnected";
+  connStatus.textContent = "Reconnecting…";
   connStatus.classList.remove("ok");
 });
 
-// ---------- Server replies: room created / reclaimed ----------
+// ---------- Room created / reclaimed ----------
 socket.on("host:roomCreated", (data) => {
-  // Remember the session so a refresh can reclaim the room.
   sessionStorage.setItem(
     "wobbledash_host",
     JSON.stringify({ code: data.code, hostToken: data.hostToken })
   );
 
   minPlayers = data.minPlayers || 2;
+  currentJoinUrl = data.joinUrl;
   roomCodeEl.textContent = data.code;
+  hudRoomCode.textContent = data.code;
   joinUrlEl.textContent = data.joinUrl;
   qrImg.onload = () => qrImg.classList.add("loaded");
   qrImg.src = data.qrDataUrl;
@@ -82,12 +107,12 @@ socket.on("host:error", (data) => {
   hostError.textContent = data.message || "Something went wrong.";
 });
 
-// ---------- Server replies: live player list ----------
+// ---------- Live player list ----------
 socket.on("room:playerList", (data) => {
   currentPlayers = data.players;
   minPlayers = data.minPlayers || minPlayers;
-  renderPlayerList(data.players);
-  updateStartButton(data.players);
+  renderGrid();
+  updateStartButton();
 });
 
 socket.on("room:hostDisconnected", () => {
@@ -96,40 +121,109 @@ socket.on("room:hostDisconnected", () => {
 });
 
 // ---------- Game start ----------
-// The server echoes game:start to BOTH the big screen and the phones.
-// The big screen switches to the Phaser race; the phones switch to controls.
 socket.on("game:start", (data) => {
   lobbyMain.classList.add("hidden");
+  hudBar.classList.remove("hidden");
   gameSection.classList.remove("hidden");
-  // On status changes (finished etc.), tell the phones so their
-  // status line + vibration update.
-  WobbleGame.start(data.players || currentPlayers, {
-    onStatus: (name, status) => socket.emit("host:playerStatus", { name, status }),
+  hudRound.textContent = "Round 1 · Obstacle Race";
+
+  // Server players + local bots/pad join the same race
+  const roster = [...(data.players || currentPlayers), ...localActors()];
+
+  WobbleGame.start(roster, {
+    onStatus: (name, status) => {
+      socket.emit("host:playerStatus", { name, status });
+      if (status === "finished" && window.SFX) SFX.finish();
+    },
   });
 });
 
 startBtn.addEventListener("click", () => {
-  // "solo" lets a single tester start the game on their own.
+  if (window.SFX) SFX.go();
   socket.emit("host:start", { solo: soloToggle.checked });
 });
 
-soloToggle.addEventListener("change", () => updateStartButton(currentPlayers));
+soloToggle.addEventListener("change", updateStartButton);
 
 quitGameBtn.addEventListener("click", () => {
-  // Simplest safe reset: reload -> brand-new room for the next party.
-  location.reload();
+  location.href = "/"; // back to the landing page
 });
 
 playAgainBtn.addEventListener("click", () => {
-  location.reload();
+  location.href = "/host.html"; // fresh room for the next party
 });
 
-// ---------- Round finished: show the results overlay ----------
-// js/game.js fires this window event when the race ends.
+// ---------- Emotes flying from phones ----------
+socket.on("game:emote", (data) => {
+  if (!data) return;
+  if (window.SFX) SFX.pop();
+  if (window.WobbleGame && WobbleGame.showEmote) {
+    WobbleGame.showEmote(data.name, data.emoji);
+  }
+});
+
+// ---------- Copy invite link ----------
+function copyInvite(btn) {
+  if (!currentJoinUrl) return;
+  const done = () => {
+    btn.textContent = "✓ Copied!";
+    btn.classList.add("copied");
+    setTimeout(() => {
+      btn.textContent = btn === copyCodeBtn ? "📋" : "📋 Copy join link";
+      btn.classList.remove("copied");
+    }, 1600);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(currentJoinUrl).then(done).catch(done);
+  } else {
+    // Fallback for plain HTTP on LAN (clipboard API needs HTTPS or localhost)
+    const ta = document.createElement("textarea");
+    ta.value = currentJoinUrl;
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch (e) { /* old browser */ }
+    ta.remove();
+    done();
+  }
+}
+copyCodeBtn.addEventListener("click", () => copyInvite(copyCodeBtn));
+copyCodeBtn2.addEventListener("click", () => copyInvite(copyCodeBtn2));
+
+// ---------- Sound toggle ----------
+soundToggleBtn.addEventListener("click", () => {
+  const muted = window.SFX ? SFX.toggleMute() : false;
+  soundToggleBtn.textContent = muted ? "🔇" : "🔊";
+});
+
+// ---------- AI bots + test pad ----------
+addBotBtn.addEventListener("click", () => {
+  if (bots.length >= MAX_BOTS) return;
+  const n = bots.length + 1;
+  bots.push({
+    name: "Bot-" + n,
+    colorHex: BOT_COLORS[(n - 1) % BOT_COLORS.length],
+    colorName: "AI Bot",
+    isBot: true,
+  });
+  renderGrid();
+});
+
+clearBotsBtn.addEventListener("click", () => {
+  bots = [];
+  renderGrid();
+});
+
+padJoinBtn.addEventListener("click", () => {
+  padJoined = !padJoined;
+  padJoinBtn.textContent = padJoined ? "❌ Remove Test Pad" : "🎮 Join Test Pad";
+  renderGrid();
+});
+
+// ---------- Results overlay ----------
 window.addEventListener("wobble:results", (event) => {
   const { results, reason } = event.detail;
-  resultsTitle.textContent =
-    reason === "time" ? "Time's Up!" : "Round Complete!";
+  if (window.SFX) SFX.win();
+  resultsTitle.textContent = reason === "time" ? "Time's Up!" : "Round Complete!";
   resultsList.innerHTML = "";
   results.forEach((entry, index) => {
     const li = document.createElement("li");
@@ -146,61 +240,79 @@ window.addEventListener("wobble:results", (event) => {
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
 }
 
-// ---------- Draw the player list on screen ----------
-function renderPlayerList(players) {
-  playerListEl.innerHTML = "";
+// ---------- Render the player grid ----------
+function renderGrid() {
+  playerGridEl.innerHTML = "";
 
-  if (players.length === 0) {
-    const li = document.createElement("li");
-    li.textContent = "Waiting for players to join…";
-    li.style.color = "#aaa";
-    playerListEl.appendChild(li);
-    playerCountEl.textContent = "0/8";
-    return;
-  }
-
-  players.forEach((p) => {
-    const li = document.createElement("li");
-
-    const dot = document.createElement("span");
-    dot.className = "dot";
-    dot.style.background = p.colorHex;
-    li.appendChild(dot);
-
-    const name = document.createElement("span");
-    name.textContent = p.name;
-    li.appendChild(name);
-
-    const status = document.createElement("span");
-    if (!p.connected) {
-      status.className = "offline";
-      status.textContent = "Reconnecting…";
-    } else if (p.ready) {
-      status.className = "ready";
-      status.textContent = "Ready ✓";
-    } else {
-      status.className = "waiting";
-      status.textContent = "Not ready";
-    }
-    li.appendChild(status);
-
-    playerListEl.appendChild(li);
+  // Server-connected players
+  currentPlayers.forEach((p) => {
+    playerGridEl.appendChild(makeCard({
+      name: p.name,
+      colorHex: p.colorHex,
+      tag: !p.connected ? ["tag-offline", "Reconnecting…"]
+           : p.ready ? ["tag-ready", "Ready ✓"]
+           : ["tag-waiting", "Waiting"],
+      offline: !p.connected,
+      avatar: (p.name || "?").trim().charAt(0).toUpperCase(),
+    }));
   });
 
-  playerCountEl.textContent = players.length + "/8";
+  // Local AI bots
+  bots.forEach((b) => {
+    playerGridEl.appendChild(makeCard({
+      name: b.name, colorHex: b.colorHex,
+      tag: ["tag-bot", "AI Bot 🤖"], avatar: "🤖",
+    }));
+  });
+
+  // Local test pad
+  if (padJoined) {
+    playerGridEl.appendChild(makeCard({
+      name: padPlayer.name, colorHex: padPlayer.colorHex,
+      tag: ["tag-pad", "Test Pad 🎮"], avatar: "🎮",
+    }));
+  }
+
+  if (currentPlayers.length === 0 && bots.length === 0 && !padJoined) {
+    const empty = document.createElement("div");
+    empty.className = "empty-grid";
+    empty.textContent = "Waiting for beans to join…";
+    playerGridEl.appendChild(empty);
+  }
+
+  playerCountBadge.textContent = currentPlayers.length + "/8";
+}
+
+function makeCard({ name, colorHex, tag, offline, avatar }) {
+  const card = document.createElement("div");
+  card.className = "player-card";
+
+  const av = document.createElement("div");
+  av.className = "avatar" + (offline ? " offline" : "");
+  av.style.background = colorHex;
+  av.textContent = avatar;
+  card.appendChild(av);
+
+  const nm = document.createElement("div");
+  nm.className = "pname";
+  nm.textContent = name;
+  card.appendChild(nm);
+
+  const tg = document.createElement("div");
+  tg.className = "tag " + tag[0];
+  tg.textContent = tag[1];
+  card.appendChild(tg);
+
+  return card;
 }
 
 // ---------- Enable / disable the Start button ----------
-function updateStartButton(players) {
-  const connected = players.filter((p) => p.connected);
+function updateStartButton() {
+  const connected = currentPlayers.filter((p) => p.connected);
   const solo = soloToggle.checked;
   const needed = solo ? 1 : minPlayers;
   const allReady = connected.length > 0 && connected.every((p) => p.ready);
@@ -215,6 +327,6 @@ function updateStartButton(players) {
   } else if (allReady) {
     startHint.textContent = "Everyone is ready! Press Start.";
   } else {
-    startHint.textContent = `${connected.length} player(s) ready to roll — press Start (or wait for everyone).`;
+    startHint.textContent = `${connected.length} player(s) — press Start (or wait for everyone).`;
   }
 }

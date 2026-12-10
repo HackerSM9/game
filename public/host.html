@@ -2,66 +2,125 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <!-- Big screen: allow scaling, but keep it simple -->
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Wobble Dash — Big Screen</title>
   <link rel="stylesheet" href="css/host.css" />
 </head>
 <body>
-  <div id="app">
-    <!-- Top bar: game name + connection status -->
-    <header>
-      <h1>WOBBLE DASH</h1>
-      <div id="connStatus" class="conn">Connecting…</div>
-    </header>
+  <!-- Floating blob decorations (CSS-only, behind everything) -->
+  <div class="bg-blob b1">🔴</div>
+  <div class="bg-blob b2">🟡</div>
+  <div class="bg-blob b3">🟢</div>
+  <div class="bg-blob b4">🟣</div>
 
-    <!-- ===== LOBBY (hidden once the game starts) ===== -->
-    <main id="lobbyMain">
-      <!-- Left: join info (QR + code + URL) -->
-      <section id="joinPanel" class="panel">
-        <h2>Scan to join!</h2>
-        <img id="qrImg" alt="QR code to join" />
-        <div class="codeLabel">Room code</div>
-        <div id="roomCode">----</div>
-        <div id="joinUrl" class="url"></div>
-        <p class="hint">Phones must be on the same Wi-Fi as this screen.</p>
+  <!-- ============ LOBBY (full screen) ============ -->
+  <main id="lobbyMain">
+    <div class="lobby-card">
+
+      <!-- Left panel: how to join -->
+      <div class="lobby-left">
+        <span class="step-pill">Step 1 • Connect Phones</span>
+        <h2>Join the Party!</h2>
+        <p class="lobby-sub">On each phone, open the link or scan the QR, type a name — and get your bean!</p>
+
+        <div class="qr-card">
+          <img id="qrImg" alt="QR code to join" />
+          <div class="qr-label">Room Code</div>
+          <div id="roomCode">----</div>
+          <div id="joinUrl" class="url"></div>
+          <button id="copyCodeBtn2" class="copy-btn">📋 Copy join link</button>
+        </div>
+
+        <div class="local-row">
+          <button id="addBotBtn" class="mini-btn pink">🤖 Add AI Bot</button>
+          <button id="padJoinBtn" class="mini-btn cyan">🎮 Join Test Pad</button>
+          <button id="clearBotsBtn" class="link-btn">Clear bots</button>
+        </div>
         <div id="hostError" class="error"></div>
-      </section>
+      </div>
 
-      <!-- Right: live player list + Start button -->
-      <section id="playersPanel" class="panel">
-        <h2>Players <span id="playerCount">0/8</span></h2>
-        <ul id="playerList"></ul>
-        <button id="startBtn" disabled>Start Game</button>
-        <label class="soloToggle">
-          <input type="checkbox" id="soloToggle" />
-          <span>Solo tester <small>— start with 1 player (for testing)</small></span>
-        </label>
+      <!-- Right panel: connected players + start -->
+      <div class="lobby-right">
+        <div class="lobby-right-head">
+          <h3>Connected Beans <span id="playerCountBadge" class="count-badge">0/8</span></h3>
+          <div id="connStatus" class="conn">Connecting…</div>
+        </div>
+
+        <div id="playerGrid" class="player-grid"></div>
+
+        <div class="lobby-footer">
+          <label class="soloToggle">
+            <input type="checkbox" id="soloToggle" />
+            <span>Solo tester <small>— start with 1 player</small></span>
+          </label>
+          <button id="startBtn" disabled>Start Race! 🏁</button>
+        </div>
         <p class="hint" id="startHint">Need at least 2 players to start.</p>
-      </section>
-    </main>
-
-    <!-- ===== GAME (hidden until the host presses Start) ===== -->
-    <section id="gameSection" class="hidden">
-      <div id="hudBar">
-        <div id="hudRound">Round 1 · Obstacle Race</div>
-        <div id="hudTimer">60</div>
-        <div id="hudQualified">Finished 0/0</div>
-        <button id="quitGameBtn" title="Back to lobby (room is reset)">Quit to lobby</button>
       </div>
-      <div id="gameStage">
-        <div id="gameWrap"></div>
-        <div id="countdownOverlay" class="hidden">3</div>
-      </div>
-    </section>
+    </div>
+  </main>
 
-    <!-- ===== RESULTS OVERLAY (shown at the end of a round) ===== -->
-    <div id="resultsOverlay" class="hidden">
-      <div class="overlayCard">
-        <h2 id="resultsTitle">Round Complete!</h2>
-        <ol id="resultsList"></ol>
-        <p class="hint">Elimination rounds arrive in M4 — this is the M3 preview.</p>
-        <button id="playAgainBtn">Back to Lobby</button>
+  <!-- ============ GAME HUD (shown during the race) ============ -->
+  <header id="hudBar" class="hidden">
+    <div class="hud-left">
+      <button id="quitGameBtn" class="hud-exit">← Exit</button>
+      <div class="room-pill">
+        <div>
+          <div class="room-label">Room</div>
+          <div id="hudRoomCode" class="room-code-mini">----</div>
+        </div>
+        <button id="copyCodeBtn" class="hud-copy" title="Copy join link">📋</button>
+      </div>
+    </div>
+
+    <div id="hudRound" class="hud-round">Round 1 · Obstacle Race</div>
+
+    <div class="hud-right">
+      <div class="hud-pill">
+        <div class="hud-pill-label qualified-label">Qualified</div>
+        <div id="hudQualified" class="hud-pill-value">0/0</div>
+      </div>
+      <div class="hud-pill">
+        <div class="hud-pill-label time-label">Time</div>
+        <div id="hudTimer" class="hud-pill-value timer-value">60</div>
+      </div>
+      <button id="soundToggleBtn" class="hud-icon-btn" title="Sound on/off">🔊</button>
+      <button id="padToggleBtn" class="hud-pad-btn" title="On-screen test pad">🎮 Test Pad</button>
+    </div>
+  </header>
+
+  <!-- ============ GAME STAGE ============ -->
+  <section id="gameSection" class="hidden">
+    <div id="gameStage">
+      <div id="gameWrap"></div>
+      <div id="countdownOverlay" class="hidden">3</div>
+    </div>
+  </section>
+
+  <!-- ============ RESULTS OVERLAY ============ -->
+  <div id="resultsOverlay" class="hidden">
+    <div class="overlayCard">
+      <div class="crown">👑</div>
+      <h2 id="resultsTitle">Round Complete!</h2>
+      <ol id="resultsList"></ol>
+      <p class="hint">Elimination rounds arrive in M4 — this is the M3 preview.</p>
+      <button id="playAgainBtn" class="btn-3d btn-cyan">Back to Lobby</button>
+    </div>
+  </div>
+
+  <!-- ============ IN-HOST TEST PAD DRAWER ============ -->
+  <div id="padDrawer" class="hidden">
+    <div class="pad-head">
+      <span>📱 Mini Test Pad</span>
+      <button id="padHideBtn" class="pad-hide">Hide</button>
+    </div>
+    <div class="pad-body">
+      <div id="miniJoyZone" class="mini-joy-zone">
+        <div class="mini-joy-knob" id="miniJoyKnob"></div>
+      </div>
+      <div class="pad-buttons">
+        <button id="miniJumpBtn" class="mini-action mini-jump">JUMP</button>
+        <button id="miniDiveBtn" class="mini-action mini-dive">DIVE</button>
       </div>
     </div>
   </div>
@@ -70,7 +129,9 @@
   <script src="/socket.io/socket.io.js"></script>
   <!-- Phaser 3, vendored locally so the game works with NO internet -->
   <script src="/vendor/phaser.min.js"></script>
+  <script src="js/sfx.js"></script>
   <script src="js/game.js"></script>
+  <script src="js/mini-pad.js"></script>
   <script src="js/host.js"></script>
 </body>
 </html>

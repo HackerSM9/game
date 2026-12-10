@@ -276,6 +276,17 @@ bindHoldButton(jumpBtn, "jump");
 bindHoldButton(diveBtn, "dive");
 
 // ============================================================
+// EMOTES — burst an emoji over your blob on the big screen
+// ============================================================
+document.querySelectorAll(".emoteBtn").forEach((button) => {
+  button.addEventListener("click", () => {
+    const emoji = button.getAttribute("data-emoji");
+    socket.emit("player:emote", { emoji });
+    buzz(15);
+  });
+});
+
+// ============================================================
 // SEND INPUT ~25 TIMES PER SECOND (not on every touch event)
 // ============================================================
 setInterval(() => {
