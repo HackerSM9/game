@@ -264,7 +264,7 @@ window.WobbleGame = (function () {
       bg.fillCircle(16, 16, 16);
       bg.generateTexture("hazardBit", 32, 32);
       bg.destroy();
-      this.hazardGroup = this.physics.add.group();
+      this.hazardGroup = this.hazardGroup || this.physics.add.group(); // never wipe the hammers' group!
       for (let i = 0; i < 4; i++) {
         const bit = this.physics.add.image(2095, 430, "hazardBit");
         bit.body.setCircle(16, 0, 0);
@@ -382,7 +382,8 @@ window.WobbleGame = (function () {
           bumpCooldown: 0,
           diveT: 0,
           cp: { x: spawnX, y: 460 },
-          prevJump: false,
+          jumpBuffer: 0,       // seconds left to consume a buffered jump tap
+          coyote: 0,           // seconds left after leaving the ground to still jump
           prevDive: false,
           finished: false,
           finishRank: 0,
@@ -703,13 +704,21 @@ window.WobbleGame = (function () {
         }
         e.img.setVelocityX(vx);
 
-        // Jump (only when the button goes from up -> down AND on the ground)
+        // Jump: input buffering + coyote time.
+        // A tap is remembered for ~130ms and fires the moment you're
+        // grounded — mashing or early taps always feel fair.
         const jumpNow = !!input.jump;
-        if (phase === "racing" && jumpNow && !e.prevJump && grounded && e.stumble <= 0) {
-          e.img.setVelocityY(-820);
+        if (jumpNow) e.jumpBuffer = 0.13;
+        else e.jumpBuffer = Math.max(0, e.jumpBuffer - dt);
+        if (grounded) e.coyote = 0.12;
+        else e.coyote = Math.max(0, e.coyote - dt);
+
+        if (phase === "racing" && e.jumpBuffer > 0 && e.coyote > 0 && e.stumble <= 0) {
+          e.img.setVelocityY(-840);
+          e.jumpBuffer = 0;
+          e.coyote = 0;
           this.squash(e);
         }
-        e.prevJump = jumpNow;
 
         // Dive (edge-triggered forward lunge + tiny hop)
         const diveNow = !!input.dive;
