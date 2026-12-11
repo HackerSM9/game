@@ -209,48 +209,6 @@ body::after { /* polka dot sprinkle */
 }
 .hud-pad-btn:active { transform: translateY(3px); box-shadow: 0 1px 0 #155e75; }
 
-/* ============ EDGE ARROWS (players off-screen) ============ */
-#edgeArrows {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 6;
-}
-.edge-arrow {
-  position: absolute;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  background: rgba(2, 6, 23, 0.85);
-  border: 2px solid #facc15;
-  border-radius: 999px;
-  padding: 4px 10px 4px 4px;
-  font-size: 12px;
-  font-weight: 800;
-  color: #fde047;
-  box-shadow: 0 6px 14px rgba(0,0,0,0.5);
-  animation: edgeNudge 0.7s ease-in-out infinite alternate;
-}
-.edge-arrow.side-left { left: 8px; flex-direction: row; }
-.edge-arrow.side-right { right: 8px; flex-direction: row-reverse; padding: 4px 4px 4px 10px; }
-@keyframes edgeNudge {
-  from { transform: translateX(0); }
-  to { transform: translateX(6px); }
-}
-.edge-arrow.side-left { animation-name: edgeNudgeL; }
-@keyframes edgeNudgeL {
-  from { transform: translateX(0); }
-  to { transform: translateX(-6px); }
-}
-.edge-avatar {
-  width: 26px; height: 26px; border-radius: 50%;
-  display: inline-flex; align-items: center; justify-content: center;
-  font-size: 13px; font-weight: 900; color: #fff;
-  border: 2px solid rgba(255,255,255,0.8);
-}
-.edge-dir { font-size: 14px; color: #facc15; }
-.edge-name { max-width: 90px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
 /* ============ GAME STAGE ============ */
 #gameSection {
   position: fixed; inset: 0; z-index: 1;

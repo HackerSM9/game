@@ -135,8 +135,6 @@ socket.on("game:start", (data) => {
       socket.emit("host:playerStatus", { name, status });
       if (status === "finished" && window.SFX) SFX.finish();
     },
-    // ~12x/second during the race: lightweight positions for phone mirrors
-    onMirror: (frame) => socket.emit("host:mirror", frame),
   });
 });
 

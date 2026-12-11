@@ -376,29 +376,6 @@ io.on("connection", (socket) => {
     });
   });
 
-  // ---- HOST: mirror frame (positions) for the phone "YOUR VIEW" strips ----
-  // The host sends a tiny snapshot ~12x/second. We sanitize and relay it
-  // to the phones only — never back to the host.
-  socket.on("host:mirror", (frame = {}) => {
-    const roomCode = socket.data.roomCode;
-    const room = rooms.get(roomCode);
-    if (!room || room.hostSocketId !== socket.id) return;
-    if (!Array.isArray(frame.players)) return;
-
-    const players = frame.players.slice(0, 12).map((p) => ({
-      n: String(p.n || "").slice(0, 12),
-      c: String(p.c || "#ffffff").slice(0, 9),
-      x: Number(p.x) || 0,
-      y: Number(p.y) || 0,
-      fin: p.fin ? 1 : 0,
-    }));
-    const cam = {
-      x: Number(frame.cam && frame.cam.x) || 0,
-      w: Number(frame.cam && frame.cam.w) || 1280,
-    };
-    socket.to("room:" + roomCode).emit("game:mirror", { cam, players });
-  });
-
   // ---- PLAYER: send an emote (🎉 etc.) — big screen shows it over the blob ----
   const EMOTES = new Set(["🎉", "😱", "👏", "😂", "❤️", "😡", "🤯", "🐔"]);
   socket.on("player:emote", ({ emoji } = {}) => {

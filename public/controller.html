@@ -14,7 +14,7 @@
   <!-- Ask the browser to keep the screen awake (not all browsers honor this) -->
   <meta name="theme-color" content="#1a1a2e" />
   <title>Wobble Dash — Controller</title>
-  <link rel="stylesheet" href="css/controller.css?v=6" />
+  <link rel="stylesheet" href="css/controller.css?v=5" />
 </head>
 <body>
   <div id="app">
@@ -76,13 +76,8 @@
       </div>
     </section>
 
-    <!-- ===== SCREEN 3: in-game controller ===== -->
+    <!-- ===== SCREEN 3: in-game controller (M2 will fill this in) ===== -->
     <section id="gameScreen" class="screen hidden">
-      <!-- "YOUR VIEW": dim side-scrolling mirror of the race, behind the controls -->
-      <canvas id="mirrorCanvas"></canvas>
-      <div id="mirrorTint"></div>
-      <div id="offscreenChip" class="hidden">📺 OFF-SCREEN</div>
-
       <div class="statusBar">
         <span id="gamePlayerName">Player</span>
         <span id="gameStatus" class="statusRacing">Racing</span>
@@ -121,7 +116,6 @@
 
   <!-- Socket.IO client (served by our own server) -->
   <script src="/socket.io/socket.io.js"></script>
-  <script src="js/levels.js?v=6"></script>
-  <script src="js/controller.js?v=6"></script>
+  <script src="js/controller.js?v=5"></script>
 </body>
 </html>
